@@ -18,6 +18,6 @@ docs/.vitepress/dist
 downtify-usenet.tar.gz
 *.patch
 *.bundle
-downloads
-data
+/downloads
+/data
 design
