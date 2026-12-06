@@ -1,7 +1,7 @@
 # Unraid
 
 Downtify runs on Unraid as a Docker container. A ready-made template ships in the
-repository at [`unraid/downtify.xml`](https://github.com/henriquesebastiao/downtify/blob/main/unraid/downtify.xml).
+repository at [`unraid/downtify.xml`](https://github.com/thebeatmv1998/downtify_usenet_and_Tagmanagement/blob/main/unraid/downtify.xml).
 
 > **This fork:** the Usenet source, Soulseek support, library tools and the
 > theme engine are in the published fork image
