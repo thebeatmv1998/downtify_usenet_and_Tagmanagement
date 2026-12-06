@@ -473,11 +473,15 @@ def test_saving_an_unrelated_setting_does_not_rescan_the_library(
         'unmap_removed_extra_folders',
         lambda *args: calls.append('unmap'),
     )
+    # The route normalizes the folder list before saving; use the same
+    # normalized shape so this test is about the change check, not about
+    # folder sanitizing.
+    monkeypatch.setitem(
+        app_state.state.settings, 'external_library', {'folders': []}
+    )
     payload = {
         'ui_language': 'en',
-        'external_library': dict(
-            app_state.state.settings.get('external_library') or {}
-        ),
+        'external_library': {'folders': []},
     }
 
     _call_update_settings(monkeypatch, payload)
