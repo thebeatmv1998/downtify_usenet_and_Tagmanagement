@@ -2887,6 +2887,12 @@ class Downloader:
             logger.exception('Failed to embed metadata into {}', final_path)
 
         if self.download_cover_art and save_album_cover:
+            # The bundled placeholder keeps a track from being coverless,
+            # but it is not this album's own artwork: no cover.jpg for it.
+            fallback = cover_sources.default_cover()
+            if fallback is not None and found.cover_bytes == fallback.data:
+                save_album_cover = False
+        if self.download_cover_art and save_album_cover:
             try:
                 self._save_album_cover(target_dir, song, found.cover_bytes)
             except Exception:
