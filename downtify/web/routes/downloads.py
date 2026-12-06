@@ -204,6 +204,11 @@ async def download_endpoint(
         raise HTTPException(
             status_code=QUOTA_STATUS_CODE, detail=str(exc)
         ) from exc
+    except download_control.DownloadCancelled as exc:
+        # Stop all downloads was pressed while this request waited.
+        raise HTTPException(
+            status_code=409, detail='Download stopped'
+        ) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     if not pl_ctx.get('playlist_name'):
