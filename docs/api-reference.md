@@ -18,7 +18,7 @@ Admin. Checks the configured outbound proxy by requesting the Tor Project's stat
 
 Liveness probe: the Docker `HEALTHCHECK` polls it. No credentials needed.
 
-**Response:** `200` with `{"status": "ok", "version": "3.10.0"}` once the server answers requests.
+**Response:** `200` with `{"status": "ok", "version": "3.15.0"}` once the server answers requests.
 
 With PostgreSQL ([`DATABASE_URL`](../getting-started/environment-variables.md#database)), the server also checks that the database answers. When it can't be reached, the response is `503` with `{"status": "database_unavailable"}`. On SQLite nothing changes: the answer is always `200` as above.
 

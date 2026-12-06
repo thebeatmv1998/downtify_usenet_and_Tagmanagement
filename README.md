@@ -91,7 +91,7 @@ Watch playlists and artists. New songs and new releases download on their own, o
 
 ### <img src="assets/readme/icons/server.svg" width="32" height="32" align="absmiddle" alt=""> Made for your home server
 
-One Docker image for amd64 and arm64, SQLite or PostgreSQL, accounts for everyone at home with optional single sign-on, and playlists that Jellyfin, Navidrome and Plex pick up.
+One Docker image for amd64, SQLite or PostgreSQL, accounts for everyone at home with optional single sign-on, and playlists that Jellyfin, Navidrome and Plex pick up.
 
 ### <img src="assets/readme/icons/shield.svg" width="32" height="32" align="absmiddle" alt=""> No strings attached
 
