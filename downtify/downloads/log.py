@@ -20,8 +20,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from downtify.core.db.config import (Dialect)
-from downtify.core.db.core import (Database, as_database)
+from downtify.core.db.config import Dialect
+from downtify.core.db.core import Database, as_database
 
 #: A new file was downloaded and tagged.
 OUTCOME_COMPLETED = 'completed'

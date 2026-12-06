@@ -35,8 +35,8 @@ from typing import Any, Iterable, Optional
 from loguru import logger
 from mutagen import File as MutagenFile
 
-from downtify.core.db.config import (Dialect)
-from downtify.core.db.core import (Database, as_database)
+from downtify.core.db.config import Dialect
+from downtify.core.db.core import Database, as_database
 
 #: Lengths (seconds) closer than this are the same audio: what a tag
 #: rewrite can shift in a VBR estimate, far below any other recording.

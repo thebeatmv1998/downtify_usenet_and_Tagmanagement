@@ -35,9 +35,9 @@ from typing import Any, Callable, Optional
 import yt_dlp
 from loguru import logger
 
+from downtify.core.db.config import Dialect
+from downtify.core.db.core import Database, as_database
 from downtify.sources import providers
-from downtify.core.db.config import (Dialect)
-from downtify.core.db.core import (Database, as_database)
 
 #: Default name: the song's file name plus Plex's ``-video`` suffix.
 DEFAULT_NAME = '{filename}-video'

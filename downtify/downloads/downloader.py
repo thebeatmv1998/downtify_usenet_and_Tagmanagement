@@ -56,7 +56,10 @@ from downtify.library import name_index as library_name_index
 from downtify.library.catalog import UPGRADE_STAGING_MARKER, song_key
 from downtify.library.metadata import read_audio_metadata
 from downtify.library.name_index import AUDIO_EXTENSIONS
-from downtify.library.paths import library_stored_path, slskd_dir_from_downloader
+from downtify.library.paths import (
+    library_stored_path,
+    slskd_dir_from_downloader,
+)
 from downtify.metadata import deezer as deezer_mod
 from downtify.metadata import isrc as isrc_mod
 from downtify.metadata import spotify as spotify_mod

@@ -29,8 +29,8 @@ from typing import Any, Optional
 
 from loguru import logger
 
-from downtify.core.db.config import (Dialect)
-from downtify.core.db.core import (Connection, Database, as_database)
+from downtify.core.db.config import Dialect
+from downtify.core.db.core import Connection, Database, as_database
 
 STATE_RUNNING = 'running'
 STATE_PAUSING = 'pausing'

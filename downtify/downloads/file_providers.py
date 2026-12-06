@@ -26,9 +26,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from downtify.core.db.config import (Dialect)
-from downtify.core.db.core import (Database, as_database)
-from downtify.library.paths import (EXTERNAL_LIBRARY_PREFIX, SLSKD_LIBRARY_PREFIX)
+from downtify.core.db.config import Dialect
+from downtify.core.db.core import Database, as_database
+from downtify.library.paths import (
+    EXTERNAL_LIBRARY_PREFIX,
+    SLSKD_LIBRARY_PREFIX,
+)
 
 #: Not a download at all: a file from an extra music folder.
 FOLDER = 'folder'
