@@ -201,7 +201,9 @@ def loader(tmp_path, monkeypatch):
     instance.hand_replaced = HandReplacedFiles(tmp_path / 'library.db')
     fetched: list[str] = []
 
-    def fetch(song, video_id, progress_cb, subdir, provider):
+    def fetch(
+        song, video_id, progress_cb, subdir, provider, **_kwargs
+    ):
         fetched.append(video_id)
         target_dir, prefix, basename = instance._expected_location(
             song, subdir
