@@ -46,7 +46,7 @@ jobs:
         run: uv sync --all-extras --dev
 
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get install -y ffmpeg
 
       - name: Run Ruff
         run: uv run ruff check .; uv run ruff check . --diff
