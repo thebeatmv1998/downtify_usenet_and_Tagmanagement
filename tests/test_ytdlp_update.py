@@ -271,6 +271,26 @@ def test_both_failing_changes_nothing_and_tries_again(tmp_path, running):
     assert fake.sent == []
 
 
+def test_a_stream_403_does_not_block_the_update(tmp_path, running):
+    fake = _Fake()
+    fake.results = [
+        {
+            'ok': False,
+            'extracted': True,
+            'version': NEW,
+            'error': 'HTTP Error 403: Forbidden',
+        }
+    ]
+    up = _updater(tmp_path, fake)
+    up.configure(enabled=True)
+
+    status = up.check_now()
+
+    assert status['active'] == NEW
+    assert status['restart_pending'] is True
+    assert 'HTTP Error 403' in fake.sent[0][2]
+
+
 def test_switched_off_it_only_says_an_update_is_out_once(tmp_path, running):
     fake = _Fake()
     up = _updater(tmp_path, fake)

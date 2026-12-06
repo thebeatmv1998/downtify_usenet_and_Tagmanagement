@@ -514,10 +514,19 @@ async def update_settings_endpoint(
             providers.set_cover_resolution(state.settings['cover_resolution'])
         if 'cover_min_resolution' in payload:
             providers.set_cover_minimum(state.settings['cover_min_resolution'])
-        if 'external_library' in payload:
+        if 'external_library' in payload and (
+            previous.get('external_library')
+            != state.settings.get('external_library')
+        ):
+            # The page sends the whole settings object on every save. Only a
+            # real folder change may drop the listing caches and start a
+            # full library scan; otherwise saving any unrelated setting
+            # makes the UI look frozen on a large library.
             invalidate_library_paths_cache()
-            library_service.unmap_removed_extra_folders(
-                previous, state.settings
+            await asyncio.to_thread(
+                library_service.unmap_removed_extra_folders,
+                previous,
+                state.settings,
             )
         app_state.normalize_lyrics_location(state.settings)
         app_state.bind_lrc_resolver()

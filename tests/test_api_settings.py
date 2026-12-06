@@ -459,6 +459,32 @@ def _call_update_settings(monkeypatch, payload):
     )
 
 
+def test_saving_an_unrelated_setting_does_not_rescan_the_library(
+    monkeypatch,
+):
+    calls: list[str] = []
+    monkeypatch.setattr(
+        settings_routes,
+        'invalidate_library_paths_cache',
+        lambda: calls.append('invalidate'),
+    )
+    monkeypatch.setattr(
+        settings_routes.library_service,
+        'unmap_removed_extra_folders',
+        lambda *args: calls.append('unmap'),
+    )
+    payload = {
+        'ui_language': 'en',
+        'external_library': dict(
+            app_state.state.settings.get('external_library') or {}
+        ),
+    }
+
+    _call_update_settings(monkeypatch, payload)
+
+    assert calls == []
+
+
 def test_update_settings_clamps_excessive_parallel_downloads(monkeypatch):
     result = _call_update_settings(
         monkeypatch, {'max_parallel_downloads': 1000}

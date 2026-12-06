@@ -107,7 +107,7 @@ No Spotify API key, no developer account, no Premium. No ads, no analytics, noth
 > library tools (merge/upgrade/tag editor/duplicates), the theme engine and the
 > Unraid template. The published image is
 > **[`thebeat1998/downtify-usenet`](https://hub.docker.com/r/thebeat1998/downtify-usenet)**
-> (`latest` or a version tag such as `3.15.0-usenet.2`).
+> (`latest` or a version tag such as `3.15.0-usenet.3`).
 
 You only need [Docker](https://docs.docker.com/get-docker/).
 

@@ -17,7 +17,7 @@ dependencies = [
     "uvicorn>=0.55.0",
     "websockets>=17.4",
     "bgutil-ytdlp-pot-provider>=2.0.0",
-    "yt-dlp>=2026.11.23",
+    "yt-dlp>=2026.12.6",
     "ytmusicapi>=1.12.4",
     "zeroconf>=0.154.0",
 ]

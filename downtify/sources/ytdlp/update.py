@@ -111,6 +111,7 @@ try:
         ]
         if not audio:
             raise RuntimeError('no audio formats found')
+        out['extracted'] = True
         # The start of the audio itself: reading the formats can work
         # while YouTube refuses the stream (HTTP 403).
         best = max(audio, key=lambda f: f.get('abr') or 0)
@@ -578,6 +579,19 @@ class YtdlpUpdater:
             reason = result.get('error') or (
                 f'it reported version {result.get("version")}'
             )
+            if result.get('extracted') and result.get('version') == version:
+                # Extraction worked; only the test stream was refused
+                # (403, rate limit, network). That is exactly the state in
+                # which an update is needed, so do not let the live check
+                # block the one version that may fix it.
+                logger.warning(
+                    'yt-dlp {} extracts formats but the live stream check '
+                    'failed ({}); installing it anyway',
+                    version,
+                    reason,
+                )
+                self._keep(folder, version, warning=reason)
+                return
             baseline = self.test(self._current_folder())
             if baseline.get('ok'):
                 state = self.load()
@@ -602,7 +616,9 @@ class YtdlpUpdater:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
-    def _keep(self, folder: Path, version: str) -> None:
+    def _keep(
+        self, folder: Path, version: str, *, warning: Optional[str] = None
+    ) -> None:
         final = ytdlp_boot.version_dir(self.base, version)
         if final.exists():
             shutil.rmtree(final)
@@ -617,9 +633,13 @@ class YtdlpUpdater:
             if state['auto_restart']
             else 'Restart Downtify to use it (Settings > Sources).'
         )
-        self.emit(
-            'ytdlp', f'Updated to {version}', f'It passed the test. {how}'
+        tested = (
+            f'It loads and finds formats, but the live stream check was '
+            f'blocked: {warning}.'
+            if warning
+            else 'It passed the test.'
         )
+        self.emit('ytdlp', f'Updated to {version}', f'{tested} {how}')
 
     def _prune(self, state: dict[str, Any]) -> None:
         keep = {state['active'], state['previous'], running_version()}
