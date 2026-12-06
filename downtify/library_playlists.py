@@ -20,10 +20,13 @@ from typing import Any, Callable, Optional
 
 from loguru import logger
 
-from . import m3u
-from .library_catalog import LibraryContext
-from .library_paths import slskd_dir_from_downloader
-from .playlist_tracks import build_library_song_index, resolve_track_file
+from downtify.library.catalog import LibraryContext
+from downtify.library.paths import slskd_dir_from_downloader
+from downtify.playlist_tracks import (
+    build_library_song_index,
+    resolve_track_file,
+)
+from downtify.playlists import m3u
 
 ProgressFn = Callable[[str, int, int], None]
 
@@ -80,7 +83,7 @@ def rebuild_playlist_m3us(
     many tracks were linked back in, and any that failed.
     """
 
-    from . import monitor  # noqa: PLC0415  (avoid an import cycle)
+    from downtify.monitor import core as monitor  # noqa: PLC0415
 
     tag_index = build_library_song_index(ctx)
     sources = _collect_sources(monitor_db, playlist_catalog, monitor)
@@ -212,7 +215,7 @@ def _remember(
 ) -> None:
     """Record a linked track on its watch and in the playlist catalog."""
 
-    from .library_paths import locate_library_file  # noqa: PLC0415
+    from downtify.library.paths import locate_library_file  # noqa: PLC0415
 
     full = locate_library_file(
         filename, ctx.download_dir, ctx.slskd_dir, ctx.extra_dirs

@@ -4,10 +4,13 @@ translated "Sign in to confirm you're not a bot" error."""
 
 from __future__ import annotations
 
-from downtify import downloader as downloader_mod
-from downtify import providers as providers_mod
-from downtify.cookies import check_cookies_file, default_cookiefile
-from downtify.downloader import Downloader, youtube_extractor_args
+from downtify.downloads import downloader as downloader_mod
+from downtify.downloads.downloader import Downloader, youtube_extractor_args
+from downtify.sources import providers as providers_mod
+from downtify.sources.ytdlp.cookies import (
+    check_cookies_file,
+    default_cookiefile,
+)
 
 
 class _CapturedOpts(Exception):
@@ -287,12 +290,12 @@ def test_extractor_args_point_pot_provider_at_sidecar(monkeypatch):
 def test_plugin_warnings_are_quiet_without_a_provider(monkeypatch):
     # The plugin probes its default localhost URL when no sidecar is
     # configured; those notices are noise, not errors.
-    from downtify.downloader import _YtdlpLogger
+    from downtify.downloads.downloader import _YtdlpLogger
 
     monkeypatch.delenv('DOWNTIFY_YT_POT_PROVIDER', raising=False)
     emitted: list[str] = []
     monkeypatch.setattr(
-        'downtify.downloader.logger.warning', lambda m, *a, **k: emitted.append(str(m))
+        'downtify.downloads.downloader.logger.warning', lambda m, *a, **k: emitted.append(str(m))
     )
     _YtdlpLogger.warning(
         'No base_url provided, defaulting to http://127.0.0.1:4416'

@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .library_catalog import album_artist_of, song_key
+from downtify.library.catalog import album_artist_of, song_key
 
 
 def _file_row(entry: dict[str, Any]) -> dict[str, Any]:

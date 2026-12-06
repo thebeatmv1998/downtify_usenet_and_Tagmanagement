@@ -2,8 +2,9 @@ import asyncio
 
 import pytest
 
-from downtify import album_merge, api
+from downtify import album_merge
 from downtify.album_merge_progress import MergeProgress
+from downtify.web.routes import fork as api
 
 
 def test_progress_is_separate_and_returned_as_snapshot():
@@ -61,7 +62,7 @@ def test_parallel_lookups_report_completed_work():
 
 def test_preview_endpoint_publishes_progress(monkeypatch):
     monkeypatch.setattr(api, '_merge_progress', MergeProgress())
-    monkeypatch.setattr(api, 'library_context', lambda: None)
+    monkeypatch.setattr(api.app_state, 'library_context', lambda: None)
 
     def detect(_ctx, **kwargs):
         kwargs['on_progress']('grouping', 3, 5)
@@ -81,7 +82,7 @@ def test_preview_endpoint_publishes_progress(monkeypatch):
 def test_failed_merge_endpoint_finishes_progress(monkeypatch):
     monkeypatch.setattr(api, '_merge_progress', MergeProgress())
     monkeypatch.setattr(api.state, 'downloader', object())
-    monkeypatch.setattr(api, 'library_context', lambda: None)
+    monkeypatch.setattr(api.app_state, 'library_context', lambda: None)
 
     def apply(*_args, **kwargs):
         kwargs['on_progress']('merging', 1, 10)

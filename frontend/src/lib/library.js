@@ -21,7 +21,7 @@ const ACT_NAME_JOINER = String.raw`\s*(?:&|\+|,|/|\b(?:e|and|y)\b)\s*`
 
 /** Whether `act` is the name of an act made of exactly `names` (two or
  * more), joined the way an act's name joins its members, in any order.
- * Mirrors is_act_of in downtify/album_artist.py. */
+ * Mirrors is_act_of in downtify/tagging/album_artist.py. */
 export function isActOf(names, act) {
   if (names.length < 2) return false
   const members = String(act || '')
@@ -42,7 +42,7 @@ export function isActOf(names, act) {
 // name - "Earth, Wind & Fire" on its own album - and isn't split; so is a
 // split whose names make up the album artist ("Henrique; Juliano" on an
 // album by "Henrique, Juliano": an act YouTube Music credited as its
-// members). Mirrors split_artists in downtify/library_metadata.py.
+// members). Mirrors split_artists in downtify/library/metadata.py.
 function splitArtists(artist, albumArtist = '') {
   const text = String(artist || '').trim()
   if (!text) return []
@@ -63,7 +63,7 @@ function splitArtists(artist, albumArtist = '') {
 const VARIOUS_ARTISTS = new Set(['various artists', 'various'])
 
 /** Whether an album artist is the "Various Artists" of a compilation
- * (see downtify/album_artist.py). */
+ * (see downtify/tagging/album_artist.py). */
 export function isVariousArtists(name) {
   return VARIOUS_ARTISTS.has(
     String(name || '')
@@ -113,7 +113,7 @@ export function normalizeTrack(row) {
   // "Various Artists" only names a compilation with the flag Downtify
   // writes on one: older versions tagged any song with several artists
   // that way, and such a track stays with its first artist's album.
-  // Mirrors album_owner_of in downtify/library_catalog.py.
+  // Mirrors album_owner_of in downtify/library/catalog.py.
   const compilation = Boolean(raw.compilation)
   const tagged = String(raw.album_artist || '').trim()
   const albumArtist =
@@ -129,6 +129,7 @@ export function normalizeTrack(row) {
     trackNumber: Number(raw.track_number) || 0,
     year: String(raw.year || ''),
     releaseDate: String(raw.release_date || raw.year || ''),
+    genre: String(raw.genre || ''),
     duration: Number(raw.duration) || 0,
     explicit: Boolean(raw.explicit),
     // Admins only: why users can't see this track ('track', 'album' or
@@ -287,7 +288,7 @@ export function albumLinkFor(albums, song, { search = true } = {}) {
  * one ("Henrique; Juliano", as YouTube Music credits some duos), and a
  * page per member would be an artist that doesn't exist. Albums only
  * count for their album artist. "Various Artists" is never one of them.
- * Mirrors library_artist_index in downtify/library_catalog.py.
+ * Mirrors library_artist_index in downtify/library/catalog.py.
  */
 export function groupArtists(tracks, albums = groupAlbums(tracks)) {
   const map = new Map()
@@ -414,7 +415,7 @@ export function buildPlaylists(playlists, tracksByFile, batches = []) {
       // sidebar would reshuffle every time a playlist's songs load.
       added: Number(playlist.added) || 0,
       batch: batchByName.get(playlist.name) || null,
-      // Sharing (see downtify/playlist_shares.py). Without these fields a
+      // Sharing (see downtify/playlists/shares.py). Without these fields a
       // playlist is the user's own and private.
       mine: playlist.mine !== false,
       // Its songs can be added and removed: a Library playlist of the
@@ -619,6 +620,18 @@ export function songKey(artist, title) {
     .split(/,|;| & /)[0]
     .trim()
   return `${clean(first)}|${clean(title)}`
+}
+
+/**
+ * `songKey` plus the album: the key of a song *on one album*, so an album
+ * page can tell a song the library has on that album from one it only
+ * has on another (a greatest hits, a single) - issue #546.
+ */
+export function songAlbumKey(artist, title, album) {
+  const albumKey = fold(album)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+  return `${songKey(artist, title)}|${albumKey}`
 }
 
 /**

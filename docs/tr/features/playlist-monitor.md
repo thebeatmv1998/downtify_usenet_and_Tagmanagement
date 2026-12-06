@@ -28,7 +28,7 @@ Downtify, 60 saniyede bir çalışan bir arka plan görevi tutar. Her taramada, 
 3. Yeni parçaları elle indirmeyle aynı işlem hattıyla indirir
 4. Çalma listesinin M3U dosyasını günceller (M3U üretimi etkinse)
 
-İzlemeyi eklediğiniz anda başlayan ilk denetim, çalma listesinde zaten olan her şeyi indirir; sonraki denetimler yalnızca o zamandan beri eklenenleri indirir. “Zaten indirilmiş” olan, indirme klasörüne bakılarak değil, küçük bir SQLite veritabanında (`/data` altındaki `downtify_monitor.db`) izlenir — bu yüzden indirilen bir dosyayı diskte başka bir yere (kendi kitaplık düzeninize, başka bir sürücüye, nereye olursa) taşımak, Downtify’ın onun eksik olduğunu düşünüp sonraki denetimde yeniden indirmesine **neden olmaz**.
+İzlemeyi eklediğiniz anda başlayan ilk denetim, çalma listesinde zaten olan her şeyi indirir; sonraki denetimler yalnızca o zamandan beri eklenenleri indirir. “Zaten indirilmiş” olan, indirme klasörüne bakılarak değil, küçük bir SQLite veritabanında (`/data` altındaki `downtify_monitor.db`; PostgreSQL ile PostgreSQL veritabanında) izlenir — bu yüzden indirilen bir dosyayı diskte başka bir yere (kendi kitaplık düzeninize, başka bir sürücüye, nereye olursa) taşımak, Downtify’ın onun eksik olduğunu düşünüp sonraki denetimde yeniden indirmesine **neden olmaz**.
 
 Ayrı bir tarama her saat çalışır ve indirilmiş her parçanın dosyasının hâlâ orada olup olmadığına bakar. Gerçekten silinen dosyalar (taşınanların aksine) o anda unutulur; böylece parça yeniden indirilmeye uygun hale gelir — anında değil, o saatlik taramadan sonraki izleme denetiminde.
 
@@ -51,6 +51,22 @@ Her sekmenin kendi kutusu vardır. Çalma listeleri sekmesine bir sanatçı bağ
 ## Deezer çalma listeleri
 
 Herkese açık Deezer çalma listeleri diğerleri gibi izlenir: bağlantıyı **Çalma listeleri** sekmesine yapıştırın, çalma listesinin sayfasında **Yeni parçaları izle**’yi kullanın ya da [Müzik listeleri](charts.md) sayfasındaki bir çalma listesi kartının **⋯** menüsünden **Yeni parçaları izle**’yi seçin. Deezer hesabı gerekmez ve çalma listesi ne kadar uzun olursa olsun her parça getirilir. Şarkılar diğer Deezer bağlantıları gibi [ses kaynaklarınızdan](download-settings.md) indirilir; çalma listesi de bir Spotify listesi gibi M3U dosyasını, kapak görselini ve Kitaplık’taki yerini alır — M3U dosyaları kapalıyken bile Kitaplık hangi şarkıların ona ait olduğunu bilir. Yalnızca herkese açık çalma listeleri izlenebilir; bir Deezer **sanatçı** bağlantısı indirilebilir ama izlenemez.
+
+## Senin için yapılmış Spotify mix'leri
+
+Daily Mix'ler, Haftalık Keşif, Yeni Çıkanlar Radarı, ruh hâli, tür, on yıl ve sanatçı mix'leri, radyolar ve On Repeat, Spotify tarafından tek bir dinleyici için hazırlanır. Bağlantıları, o dinleyicinin sürümünü yalnızca Spotify'da oturum açıkken gösterir. Downtify Spotify'ı hesapsız okur (Spotify girişini asla istemez); bu yüzden bu bağlantılarda Spotify'ın oturum açmamış birine gösterdiği sürümü alır ve bu sürümde çoğu zaman tamamen farklı şarkılar olur. Böyle bir mix'i izlemek seninkileri değil, o şarkıları indirir.
+
+Downtify bu çalma listelerini kimliklerinden tanır ve:
+
+- birini izlemeden önce sorar (**Yine de izle** oturumsuz sürümle devam eder);
+- bağlantının sayfasında, şarkıların üstünde bir not gösterir;
+- böyle bir izlemeyi Monitor sayfasında ve izlemenin sayfasında **Spotify** yanında **Kişisel mix** rozetiyle işaretler.
+
+Kendi sürümünü korumak için şarkıları Spotify'da kendi çalma listene kopyala (hepsini seç, **Çalma listesine ekle**) ve onu izle: senin oluşturduğun bir çalma listesi herkes için aynıdır. Today's Top Hits veya "This Is …" gibi editoryal listeler de herkes için aynıdır ve işaretlenmez.
+
+Ya da kendi sürümünü [Spotify yardımcısı](spotify-companion.md) okusun: Spotify'a giriş yaptığın tarayıcıda çalışan isteğe bağlı bir tarayıcı uzantısıdır, böylece Spotify girişin hiçbir zaman Downtify'a ulaşmaz.
+
+Bir mix daha önce izlendiyse, **Etkinlik ve şarkılar** sayfası ([aşağıya](#activity-and-storage-per-watch) bak) getirdiği şarkıları listeler; yerinde olmayanları bulup silebilirsin.
 
 ## YouTube Music çalma listeleri
 
@@ -144,11 +160,12 @@ Sunucu izlemeyi ekledikten sonra düğme, aralığı ve seçenekleri değiştire
 | Her 6 saat | 360 | |
 | Her 12 saat | 720 | |
 | Her gün | 1 440 | Yavaş değişen çalma listeleri |
+| 3 günde bir | 4 320 | |
 | Her hafta | 10 080 | Haftalık güncellenen çalma listeleri |
 | Her 2 haftada | 20 160 | |
 | Her ay | 43 200 | Arşiv veya nadiren güncellenen çalma listeleri |
 
-Var olan bir çalma listesinin aralığını, kaldırıp yeniden eklemeden, izleyici kartından istediğiniz zaman değiştirebilirsiniz.
+Var olan bir çalma listesinin aralığını, kaldırıp yeniden eklemeden, izleyici kartından istediğiniz zaman değiştirebilirsiniz. Ya da birçok takibi tek seferde değiştirin: bkz. [Birçok takibi tek seferde değiştirme](#changing-many-watches-at-once).
 
 ## İzlenen çalma listelerini yönetme
 
@@ -171,6 +188,17 @@ Her satırda:
 
 **Etkinlik** ve **Depolama** diğerleri gibi birer sütundur: **Sütunlar** menüsünden gizleyebilir ya da genişliklerini değiştirebilirsin.
 
+### Birçok takibi tek seferde değiştirme
+
+Listenin üstündeki **Seç** düğmesine tıklayınca her satırda bir kutu çıkar. Takipleri işaretleyin (**Shift**+tıklama iki tıklama arasındakilerin hepsini işaretler) ya da arama ve **Tümü / Duraklatılan** filtresine uyan **Gösterilenlerin tümünü seç** seçeneğini kullanın. Listenin üstündeki çubuk tek bir değişikliği işaretlenen tüm takiplere uygular:
+
+- **Kontrol sıklığını değiştir…** — hepsine aynı aralık
+- **Duraklat** / **Sürdür**
+- **Şimdi kontrol et** — etkin olanları hemen kontrol eder
+- **Takibi bırak** — onaydan sonra; indirilen dosyalar kalır
+
+**Çalma listeleri** ve **Sanatçılar** sekmelerinde aynı şekilde çalışır. Arama değişince işaretli takipler işaretli kalır. **Bitti** (veya **Esc**) seçimden çıkar; sekme değiştirmek seçimi temizler.
+
 ### Bir izlemeyi düzenleme
 
 Bir izlemenin adına ya da **Düzenle** düğmesine tıklayın. Pencere, izlenen tam bağlantıyı **Bağlantıyı kopyala** ve **Orijinali aç** ile birlikte gösterir; ayrıca izlemenin ne zaman eklendiğini, en son ne zaman denetlendiğini ve kaç parça ya da yayını olduğunu. Şunları değiştirebilirsiniz:
@@ -182,6 +210,18 @@ Bir izlemenin adına ya da **Düzenle** düğmesine tıklayın. Pencere, izlenen
 - **Şu aralıkla kontrol et** ve **Etkin**.
 
 Bu, değiştirilen “canlı” çalma listeleri için kullanışlıdır: gerçekte hangi çalma listesini izlediğini görmek için izlemeyi açın ve değiştiyse yenisini yapıştırın.
+
+## Okunamayan takipler
+
+Her kontrol, çalma listesinin parçalarını (ya da sanatçının yayınlarını) okuyarak başlar. Bu başarısız olunca — liste silinmiş ya da özel yapılmış, hizmet değişmiş ya da yanıt vermemişse — takip yeni parça almaz ve bu daha önce yalnızca günlükte görünürdü.
+
+Artık art arda üç başarısız kontrolden sonra:
+
+- takip, İzleyici sayfasında kırmızı bir **Okunamıyor** rozeti gösterir (nedeni, ne zamandan beri olduğunu ve hatayı görmek için üzerine gel) ve kendi sayfası nedenini söyler;
+- **Tümü**’nün yanındaki **Okunamıyor** filtresi yalnızca bu takipleri listeler;
+- **takip** [bildirimi](notifications.md) bunu bir kez söyler.
+
+Neden, hatadan yapılan en iyi tahmindir: _bulunamadı — silindi ya da özel mi yapıldı?_, _hizmet yanıt vermedi_ ya da _Spotify oynatıcısını değiştirdi_. Onu yeniden okuyabilen ilk kontrol rozeti kaldırır; uyarı gönderilmişse “yeniden çalışıyor” mesajı da gelir. Sayılar `<data>/watch_reads.json` içinde tutulur, bu yüzden yeniden başlatmada kaybolmaz; bir takibi silmek onun sayısını da unutur.
 
 ## Sıralama
 
@@ -221,6 +261,19 @@ Elle çalma listesi/albüm indirmeleri ve CSV içe aktarmaları da aynı şekild
 
 [Çalma listesi kapağını kaydet](playlist-cover-art.md) açıkken kapak, indirilecek parçası olan tarama başına bir kez getirilir — ilk parçadan önce; böylece klasör dolarken çalma listesine benzer. Yeni bir şey bulmayan tarama onu yeniden getirmez.
 
+## Bir çalma listesi kendi servisinde yeniden adlandırıldığında
+
+İzlenen bir çalma listesini Spotify, YouTube Music veya Deezer'da yeniden adlandırın; bir sonraki kontrol onu Downtify'da da yeniden adlandırır. Ad şarkılarla birlikte gelir, bu yüzden ek bir istek gerekmez.
+
+- İzleme, Kitaplık'taki çalma listesi ve M3U'su yeni adı alır. Kapak M3U ile birlikte taşınır; gizlenen şarkılar, paylaşım ve favoriler korunur.
+- **Ses dosyaları oldukları yerde kalır.** Zaten indirilmiş şarkılar eski adın klasöründe kalır ve yeni M3U onları orada gösterir, böylece hiçbir şey yeniden indirilmez. Yeni şarkılar yeni adın klasörüne gider.
+- **Navidrome da takip eder.** Downtify'ın Navidrome'daki kendi çalma listesi id'sini korur ve yeni adı alır, böylece onu sabitlemiş oynatıcılarda hâlâ durur. M3U içe aktarma açıksa Navidrome'un eski M3U'yu içe aktarması kaldırılır ve yeniden adlandırılan M3U sonraki taramada içe aktarılır.
+
+Eski ad iki durumda kalır ve günlük nedenini söyler:
+
+- Çalma listesine Kitaplık'ta **Yeniden adlandır** ile kendi adınızı verdiniz. O ad sizindir ve kaynağın yeni adı onun üzerine yazmaz.
+- Başka bir çalma listesi zaten yeni ada sahip. İkisi asla birleştirilmez.
+
 ## Bir çalma listesinden ayrılan şarkılara ne olur
 
 Canlı çalma listeleri (Spotify’ın *Top 50*’si, *Haftalık Keşif*, editoryal listeler) her hafta değişir. Downtify bir izlemeyi **yeni müzik kaynağı** olarak ele alır, asla ne tuttuğunuzu belirleyen bir şey olarak değil:
@@ -248,7 +301,7 @@ Bir dosya gerçekten kaybolursa — indirme klasöründen çıkardınız ya da e
 
 ## Depolama
 
-İzleyici durumu `/data/downtify_monitor.db` konumundaki bir SQLite veritabanında saklanır. Veritabanı şunları kaydeder:
+İzleyici durumu `/data/downtify_monitor.db` konumundaki bir SQLite veritabanında saklanır; bu varsayılan arka uçtur. PostgreSQL ([Veritabanı](../database.md)) ile aynı kayıtlar PostgreSQL veritabanında tutulur. Veritabanı şunları kaydeder:
 
 - Her izleme (tür, Spotify veya YouTube Music çalma listesi kimliği ya da YouTube Music kanal kimliği, ad, URL, aralık, etkin durumu, son denetim zamanı). Bir izlemenin Spotify mı YouTube Music mi olduğu saklanan URL’sinden okunur, bu yüzden ek bir sütun gerekmez.
 - İzleme başına başarıyla indirilen her parça, diskteki dosya adı dahil
@@ -283,6 +336,28 @@ Bir izlemenin sayfası ayrıca şunları gösterir:
 - **Kitaplıkta aç** (listenin sayfası ya da sanatçı izlemesinde sanatçınınki), **Orijinali aç** ve **Şimdi kontrol et**
 
 İzlemenin kimliği (`#12`) adının yanında görünür; böylece aynı bağlantının iki izlemesi — örneğin aynı listeyi takip eden iki hesap — ayırt edilebilir.
+
+### Bir sanatçının yayınları
+
+Bir sanatçı takibinin sayfası, son kontroldeki tüm kataloğunu da listeler: YouTube Music, Deezer ve MusicBrainz’in listelediği her yayın (iki kaynaktaki aynı albüm bir kez gösterilir); albümler, mixtape’ler, EP’ler, single’lar ve canlı, derleme ve remiks yayınları altında. Her biri kitaplıkta ondan ne olduğunu gösterir: parça sayısıyla **Tamam**, **Kısmen**, **İndirilecek**, **İzlemeden önce çıktı** (**Yalnızca yeni yayınlar** takibi onu atladı), **İzlenmiyor** (takibin indirmediği bir tür veya çeşit) ya da **Kapalı**. Konuk katılımlar ve bootleg’ler kendi filtrelerindedir ve hiç indirilmez.
+
+**Elimde ne var, kontrol et**, her yayının parça listesini okur ve sanatçı takibinin şarkıları eşleştirdiği gibi (aynı sanatçı ve başlık, aynı süre) tüm kitaplıkla karşılaştırır; şarkıları kimin indirdiği fark etmez. Böylece takipten önce sahip olduğunuz bir albüm **Tamam** olarak görünür ve bir yayının yanındaki ok, parçalarını kitaplığınızda veya eksik olarak işaretleyerek listeler. Hiçbir şey indirilmez. Arka planda çalışır ve büyük bir sanatçıda yavaştır, çünkü MusicBrainz saniyede bir isteğe izin verir. Parça listeleri saklanır; sonraki bir kontrol yalnızca henüz okunmamış yayınları okur, normal bir kontrol de indirdiği yayınların parça listelerini saklar.
+
+**Eksikleri indir** ardından, takibin indirdiği her yayından (açık olan veya izlenen bir tür ve çeşitte olan), daha önce gezilmiş olanlar dahil, sizde olmayan şarkıları **kuyrukta** takip ettiğiniz bir kontrol olarak indirir. Önce şarkı sayısıyla birlikte sorar. Kitaplığınızda zaten olan şarkılar yeniden indirilmez, bağlanır; takibin indirmediği yayınlara dokunulmaz: dahil etmek için önce yayını açın.
+
+Bir yayının yanındaki anahtar, Lidarr’ın albüm başına izlemesi gibi takibin önüne geçer. Açık olduğunda, türü izlenmese ya da takip başlamadan önce çıkmış olsa bile yayını indirir ve hemen bir kontrol başlar. Kapalı olduğunda onu indirmeyi bırakır. Kitaplıkta zaten olan şarkılar her iki durumda da kalır. **MusicBrainz’den şunları da indir**, yalnızca bu sanatçı için, yalnızca MusicBrainz’in ayırt ettiği yayın türlerinden hangilerinin indirileceğini seçer: varsayılan olarak mixtape’ler ve film müzikleri; canlı albümler, derlemeler, remiksler, DJ miksleri ve demolar açıldığında.
+
+### Aranan
+
+İzleme sayfasının **Aranan** sekmesi, **Çalma listeleri** ve **Sanatçılar** sekmelerinin yanında, sanatçı takiplerinizin indirmesi gereken ama kitaplığın henüz tam olarak sahip olmadığı her şeyin tek bir listesidir. Her sanatçı takibiniz için (yönetici herkesinkini görür) takibin indirdiği (açık olan veya izlenen bir tür ve çeşitte olan) ve **Kısmen** ya da **İndirilecek** durumundaki her yayını, kitaplıkta ondan kaç şarkı olduğuyla birlikte listeler („sahip olunan / toplam“). Duraklatılmış takipler listeye girmez, anahtarını kapattığınız yayın da girmez. Yayınlar sanatçıya göre gruplanır; her grupta takibin sayfasına bir bağlantı ve o sanatçının **Eksikleri indir** düğmesi bulunur. Üstteki özet, eksik şarkıları ve ait oldukları yayınları, bir de kaç yayının henüz kontrol edilmediğini sayar. Bir arama kutusu ve bir tür filtresi listeyi daraltır.
+
+**Henüz kontrol edilmedi** rozetli bir yayının parça listesi henüz okunmamıştır (**Elimde ne var, kontrol et** okur, bkz. [Bir sanatçının yayınları](#an-artists-releases)), bu yüzden boyutu bilinmez: katalog bir parça sayısı bildirse bile yayın kitaplığınızda zaten olabilir. Sayı yerine rozeti gösterir, eksik şarkılara dahil edilmez ve sanatçısı listenin üstündeki **Henüz kontrol edilmedi** satırında anılır (ilk birkaç ad, sonra „ve 85 tane daha“). Bir sanatçının **Eksikleri indir** düğmesi, bilinen eksik şarkıları ya da henüz kontrol edilmemiş yayınları olduğunda kullanılabilir.
+
+**Tüm sanatçıları kontrol et**, bu sanatçıların her biri için **Elimde ne var, kontrol et** işlemini arka planda, her seferinde bir sanatçı olacak şekilde çalıştırır. MusicBrainz saniyede bir isteğe izin verdiği için büyük sanatçılarda yavaştır. **Durdur**, geçerli sanatçının okunmasını bir sonraki yayınında bitirir: okunanlar saklanır ve sonraki bir **Tüm sanatçıları kontrol et** oradan devam eder.
+
+**Eksiklerin hepsini indir** önce şarkı sayısıyla birlikte sorar (henüz kontrol edilmemiş yayınlar varsa, onlardaki eksiklerin de ekleneceğini söyler: önce **Tüm sanatçıları kontrol et** kesin sayıyı verir), sonra her sanatçının **Eksikleri indir** işlemini her seferinde bir sanatçı olacak şekilde çalıştırır. Şarkılar **kuyrukta** iner. **Durdur**, sürmekte olan sanatçının bitmesine izin verir, sonra durur.
+
+İkisinden yalnızca biri aynı anda çalışır ve başka bir hesabın çalıştırması sizinkini de engeller. Kendi çalıştırmanızın ilerlemesini görürsünüz (yönetici herhangi birini görür); yalnızca kitaplık kipinde ikisi de engellenir. İlerleme satırı sürmekte olan sanatçıyı da sayar („Kontrol ediliyor 1/87: Ace“) ve **Durdur**dan sonra çalıştırma bitene kadar „Durduruluyor…“ yazar.
 
 ## Bir şarkının nereden geldiği
 

@@ -7,8 +7,9 @@ from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
 
-from downtify import api, podcasts
+from downtify.player import podcasts
 from downtify.security_headers import SecurityHeadersMiddleware
+from downtify.services import access
 from downtify.url_safety import UnsafeUrl
 
 
@@ -49,34 +50,37 @@ class _Rules:
 
 
 def test_hidden_library_files_are_refused_for_users(monkeypatch):
-    monkeypatch.setattr(api, 'request_is_admin', lambda request: False)
+    monkeypatch.setattr(access.deps, 'request_is_admin', lambda request: False)
     rules = _Rules()
-    monkeypatch.setattr(api, 'hidden_rules', lambda: rules)
+    monkeypatch.setattr(access, 'hidden_rules', lambda: rules)
     monkeypatch.setattr(
-        api,
+        access,
         'listing_for_request',
         lambda ctx: [
             {'file': 'visible.mp3', 'content_key': 'visible-key'},
             {'file': 'hidden.mp3', 'content_key': 'hidden-key'},
         ],
     )
+    monkeypatch.setattr(
+        access.app_state, 'library_context', lambda: None
+    )
 
     request = object()
-    assert api.file_visible_to('visible.mp3', request) is True
-    assert api.file_visible_to('hidden.mp3', request) is False
+    assert access.file_visible_to('visible.mp3', request) is True
+    assert access.file_visible_to('hidden.mp3', request) is False
     # Not a library row at all: podcasts and sidecars are not governed.
-    assert api.file_visible_to('Podcasts/Show/episode.mp3', request) is True
+    assert access.file_visible_to('Podcasts/Show/episode.mp3', request) is True
 
 
 def test_an_admin_sees_hidden_files(monkeypatch):
-    monkeypatch.setattr(api, 'request_is_admin', lambda request: True)
-    assert api.file_visible_to('hidden.mp3', object()) is True
+    monkeypatch.setattr(access.deps, 'request_is_admin', lambda request: True)
+    assert access.file_visible_to('hidden.mp3', object()) is True
 
 
 def test_without_hidden_rules_every_file_is_readable(monkeypatch):
-    monkeypatch.setattr(api, 'request_is_admin', lambda request: False)
-    monkeypatch.setattr(api, 'hidden_rules', lambda: None)
-    assert api.file_visible_to('anything.mp3', object()) is True
+    monkeypatch.setattr(access.deps, 'request_is_admin', lambda request: False)
+    monkeypatch.setattr(access, 'hidden_rules', lambda: None)
+    assert access.file_visible_to('anything.mp3', object()) is True
 
 
 def test_a_private_podcast_feed_is_not_fetched(monkeypatch):

@@ -8,9 +8,10 @@ from typing import Any, Optional
 
 from mutagen.id3 import ID3, TALB, TDRC, TIT2, TPE1, TPE2, TRCK
 
-from downtify import library_playlists, monitor
-from downtify.library_catalog import LibraryContext
-from downtify.library_metadata_cache import LibraryMetadataCache
+from downtify import library_playlists
+from downtify.library.catalog import LibraryContext
+from downtify.library.metadata_cache import LibraryMetadataCache
+from downtify.monitor import core as monitor
 from downtify.playlist_tracks import (
     build_library_song_index,
     resolve_track_file,

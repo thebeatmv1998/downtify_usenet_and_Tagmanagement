@@ -71,9 +71,38 @@ Bir kaynak, birkaç sanatçıya eşit ölçüde ait bir yayını tek bir sanatç
 
 Düğmeyi yalnızca yöneticiler görür. Medya sunucuları değişikliği bir sonraki kitaplık taramasında alır.
 
+### Bir çalma listesini albüm olarak indirme
+
+Bir çalma listesini tek bir albüm olarak bir arada tutmak için (M3U listelerini yok sayan Plex ve diğer sunucular için kullanışlı), bağlantısını açın ve **Albüm olarak indir**'i kullanın. Listenin tüm şarkıları indirilir ve tek bir albüm olarak etiketlenir:
+
+- **Albüm** listenin adıdır, **Albüm sanatçısı** ise derleme işaretiyle birlikte "Various Artists" olur; böylece medya sunucuları tek bir albüm gösterir. Her şarkı kendi sanatçısını, adını ve yılını korur.
+- Parçalar liste sırasına göre numaralanır ve listenin resmi albüm kapağı olur.
+- Diskte albümün tek bir klasörü olur: **Sanatçıya göre düzenle** ve **Albüme göre düzenle** açıkken `Various Artists/<liste>/` (yalnızca ilki açıkken `Various Artists/`), aksi halde `<liste>/`.
+- Kütüphanede başka bir albümde zaten bulunan bir şarkı, albüm eksiksiz olsun diye bu albüme yeniden indirilir. **Dosya varsa yeniden indir** kapalıyken yalnızca albüm klasöründe zaten bulunan şarkı atlanır.
+
 ## M3U ve sanatçı klasörleri
 
 *Sanatçıya göre düzenle* açıkken M3U üretimi de açıkken bir Spotify çalma listesi indirirseniz M3U, çalma listesi alt klasörünün içine değil `<downloads>/Playlists/<çalma-listesi-adı>.m3u` yoluna konur. Bunun nedeni, parçaların artık birden çok sanatçı klasörüne dağılmış olmasıdır. M3U içindeki göreli yollar, kitaplığı nereye bağlarsanız bağlayın doğru çözülmeye devam eder.
+
+## Yalnızca büyük/küçük harfte farklı klasör ve dosya adları
+
+Kaynaklar bir sanatçıyı ya da albümü her zaman aynı biçimde yazmaz: bir yayın `Linkin Park`, bir sonraki `LINKIN PARK` adıyla gelir. Büyük/küçük harf duyarlı bir diskte (alışılmış Linux sunucusu) bu, aynı sanatçı için ikinci bir klasör ya da aynı şarkı için ikinci bir dosya oluşturur (bir başlık bir kez `(Feat. X)`, sonra `(feat. X)` olarak gelir). **Ayarlar → İndirmeler ve dosyalar → Yalnızca büyük/küçük harfte farklı klasörleri ve dosyaları yeniden kullan** açıkken (varsayılan), yeni bir indirme bunun yerine zaten var olan klasöre gider:
+
+```
+downloads/
+└── Linkin Park/
+    └── Meteora/
+        ├── Linkin Park - Numb.mp3
+        └── LINKIN PARK - Faint.mp3      ← albüm sanatçısı “LINKIN PARK”
+```
+
+- Downtify’ın şarkıdan adlandırdığı her klasör için geçerlidir: sanatçı ve albüm klasörleri ile bir **Dosya adı** şablonunun `/` ile eklediği klasörler. Bir çalma listesinin klasörü listenin adını korur.
+- Adı yalnızca büyük/küçük harfte farklı olan bir dosya şarkının dosyasıdır: şarkı yanına ikinci kez kaydedilmez ve **Dosya varsa yeniden indir** açıkken mevcut adıyla değiştirilir. Yeni dosya adları ve etiketler kaynağın yazımını korur (yukarıdaki **Albüm sanatçısı** etiketi hâlâ `LINKIN PARK`); Navidrome ve diğer medya sunucuları etiketlere göre gruplar.
+- Yalnızca büyük/küçük harfte farklı birkaç klasör zaten varsa (bu ayardan önce oluşmuş), albümün klasörünü zaten içeren kullanılır; bu karar vermezse şarkıdaki gibi yazılan, o da yoksa sıralamada ilk olan; böylece seçim her seferinde aynıdır. Diskte zaten bulunan klasörler asla birleştirilmez ya da yeniden adlandırılmaz.
+- Bir şarkının kitaplıkta olup olmadığı denetimi (**Dosya varsa yeniden indir** kapalıyken), [elle değiştirilmiş](replace-audio.md#downloads-leave-a-replaced-file-alone) ses denetimi ve M3U çalma listeleri, indirmenin gittiği aynı klasöre bakar.
+- macOS ve Windows diskleri bu adları zaten tek klasör sayar; orada ayar yalnızca kaydedilen yolun klasörün gerçek yazımını kullanmasını sağlar.
+
+Eskisi gibi her yazım için ayrı bir klasör ve dosya istiyorsan kapat.
 
 ## Ayarı değiştirme
 

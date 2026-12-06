@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from downtify.cookies import check_cookies_file
+from downtify.sources.ytdlp.cookies import check_cookies_file
 
 _SPEC = importlib.util.spec_from_file_location(
     'dump_cookies',

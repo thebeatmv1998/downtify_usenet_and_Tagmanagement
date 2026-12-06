@@ -11,8 +11,8 @@ import pytest
 from mutagen.id3 import ID3
 
 from downtify import download_control
-from downtify import downloader as downloader_mod
-from downtify.downloader import Downloader, NoAudioMatchError
+from downtify.downloads import downloader as downloader_mod
+from downtify.downloads.downloader import Downloader, NoAudioMatchError
 from tests.test_downloader_extended import _minimal_mp3
 
 _SONG = {

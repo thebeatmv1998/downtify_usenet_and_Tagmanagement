@@ -71,9 +71,38 @@ Une source peut créditer une sortie à un seul artiste alors qu’elle appartie
 
 Seuls les administrateurs voient le bouton. Les serveurs multimédias prennent le changement en compte à leur prochain scan de la bibliothèque.
 
+### Télécharger une playlist comme un album
+
+Pour garder une playlist réunie en un seul album (pratique pour Plex et les autres serveurs qui ignorent les playlists M3U), ouvrez son lien et utilisez **Télécharger comme un album**. Tous les titres de la playlist sont téléchargés et étiquetés comme un album :
+
+- **Album** est le nom de la playlist et **Artiste de l’album** est « Various Artists », avec le drapeau de compilation, pour que les serveurs multimédias affichent un seul album. Chaque titre garde son propre artiste, titre et année.
+- Les pistes sont numérotées dans l’ordre de la playlist, et l’image de la playlist devient la pochette de l’album.
+- Sur le disque, l’album a un seul dossier : `Various Artists/<playlist>/` avec **Classer par artiste** et **Classer par album** activés (`Various Artists/` avec le premier seulement), `<playlist>/` sinon.
+- Un titre que la bibliothèque possède déjà sur un autre album est téléchargé à nouveau dans celui-ci, pour que l’album soit complet. Avec **Retélécharger si le fichier existe** désactivé, seul un titre déjà présent dans le dossier de l’album est ignoré.
+
 ## M3U et dossiers d’artistes
 
 Quand *Classer par artiste* est activé et que vous téléchargez une playlist Spotify avec la génération de M3U également activée, le M3U est placé dans `<downloads>/Playlists/<nom-de-la-playlist>.m3u` plutôt que dans le sous-dossier de la playlist. C’est parce que les titres sont désormais répartis dans plusieurs dossiers d’artistes. Les chemins relatifs à l’intérieur du M3U se résolvent toujours correctement, où que vous montiez la bibliothèque.
+
+## Noms de dossier et de fichier qui ne diffèrent que par la casse
+
+Les sources n’écrivent pas toujours un artiste ou un album de la même façon : une sortie est de `Linkin Park`, la suivante de `LINKIN PARK`. Sur un disque sensible à la casse (le serveur Linux habituel), cela créerait un second dossier pour le même artiste, ou un second fichier pour le même titre (écrit `(Feat. X)` une fois et `(feat. X)` la suivante). Avec **Paramètres → Téléchargements et fichiers → Réutiliser les dossiers et fichiers qui ne diffèrent que par la casse** activé (par défaut), un nouveau téléchargement va plutôt dans le dossier qui existe déjà :
+
+```
+downloads/
+└── Linkin Park/
+    └── Meteora/
+        ├── Linkin Park - Numb.mp3
+        └── LINKIN PARK - Faint.mp3      ← album crédité à « LINKIN PARK »
+```
+
+- Cela vaut pour chaque dossier que Downtify nomme d’après le titre : les dossiers d’artiste et d’album, et ceux qu’un modèle de **Nom de fichier** ajoute avec `/`. Le dossier d’une playlist garde le nom de sa playlist.
+- Un fichier dont le nom ne diffère que par la casse est le fichier du morceau : il n’est pas enregistré une seconde fois à côté, et avec **Retélécharger si le fichier existe** activé, il est remplacé sous son nom existant. Les nouveaux noms de fichier et les tags gardent l’orthographe de la source (le tag **Artiste de l’album** ci-dessus indique toujours `LINKIN PARK`) ; Navidrome et les autres serveurs multimédias regroupent d’après les tags.
+- S’il existe déjà plusieurs dossiers qui ne diffèrent que par la casse (créés avant ce réglage), celui qui contient déjà le dossier de l’album est utilisé ; si cela ne suffit pas, celui écrit comme dans le morceau, sinon le premier dans l’ordre de tri : le choix est donc toujours le même. Les dossiers déjà présents sur le disque ne sont jamais fusionnés ni renommés.
+- La vérification d’un titre déjà dans la bibliothèque (avec **Retélécharger si le fichier existe** désactivé), celle de l’audio [remplacé à la main](replace-audio.md#downloads-leave-a-replaced-file-alone) et les playlists M3U regardent dans le même dossier que celui où va le téléchargement.
+- Les disques sous macOS et Windows traitent déjà ces noms comme un seul dossier ; là, le réglage fait seulement en sorte que le chemin enregistré utilise l’orthographe réelle du dossier.
+
+Désactivez-le pour obtenir un dossier et un fichier par orthographe, comme avant.
 
 ## Changer le réglage
 

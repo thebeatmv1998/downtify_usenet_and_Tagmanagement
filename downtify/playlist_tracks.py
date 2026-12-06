@@ -14,9 +14,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-from .library_catalog import LibraryContext, list_library_entries, song_key
-from .library_paths import locate_library_file, slskd_dir_from_downloader
-from .track_index import normalize_spotify_track_id
+from downtify.library.catalog import (
+    LibraryContext,
+    list_library_entries,
+    song_key,
+)
+from downtify.library.paths import (
+    locate_library_file,
+    slskd_dir_from_downloader,
+)
+from downtify.library.track_index import normalize_spotify_track_id
 
 
 def build_library_song_index(ctx: LibraryContext) -> dict[str, str]:

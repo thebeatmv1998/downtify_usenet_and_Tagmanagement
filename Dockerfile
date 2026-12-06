@@ -19,12 +19,14 @@ ARG PIP_INDEX_URL=https://pypi.org/simple
 ENV PIP_INDEX_URL=${PIP_INDEX_URL} \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-RUN if [ "$(uname -m)" = "x86_64" ] && ls ./wheels/*.whl >/dev/null 2>&1; then \
+RUN if [ "$(uname -m)" = "x86_64" ] && ls ./wheels/*.whl >/dev/null 2>&1 && \
+        pip install --dry-run --no-cache-dir --root-user-action ignore \
+            --no-index --find-links=./wheels -r requirements.txt >/dev/null; then \
         echo "Installing Python dependencies from vendored wheels"; \
         pip install --no-cache-dir --root-user-action ignore \
             --no-index --find-links=./wheels -r requirements.txt; \
     else \
-        echo "No matching wheelhouse; installing from ${PIP_INDEX_URL}"; \
+        echo "No complete wheelhouse; installing from ${PIP_INDEX_URL}"; \
         pip install --no-cache-dir --root-user-action ignore \
             --retries 10 --timeout 60 -r requirements.txt; \
     fi && \
@@ -55,7 +57,7 @@ RUN npm run build
 FROM python:3.15-alpine
 
 LABEL maintainer="Henrique Sebastião <contato@henriquesebastiao.com>"
-LABEL version="3.10.0"
+LABEL version="3.15.0-usenet.1"
 LABEL description="Self-hosted Spotify/YouTube Music downloader with Usenet (Newznab + SABnzbd) and Soulseek support"
 
 # Unraid/usenet fork of henriquesebastiao/downtify: adds the Usenet audio
@@ -64,7 +66,7 @@ LABEL description="Self-hosted Spotify/YouTube Music downloader with Usenet (New
 # split albums, playlist .m3u rebuild, a tag editor and a duplicate finder.
 LABEL org.opencontainers.image.title="Downtify (usenet)" \
     org.opencontainers.image.description="Download your Spotify, YouTube Music and Deezer playlists and songs along with album art and metadata, with optional Usenet (Newznab + SABnzbd) and Soulseek audio sources." \
-    org.opencontainers.image.version="3.10.0" \
+    org.opencontainers.image.version="3.15.0-usenet.1" \
     org.opencontainers.image.authors="Henrique Sebastião <contato@henriquesebastiao.com>" \
     org.opencontainers.image.url="https://github.com/henriquesebastiao/downtify" \
     org.opencontainers.image.source="https://github.com/henriquesebastiao/downtify" \

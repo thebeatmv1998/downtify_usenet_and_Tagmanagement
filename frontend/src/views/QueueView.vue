@@ -94,8 +94,29 @@
 
     <div class="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div class="flex min-w-0 flex-col gap-3">
+        <StillMissing v-if="tab === 'missing'" />
+        <div
+          v-if="tab === 'failed' && items.length"
+          ref="failedTools"
+          class="flex flex-col gap-3"
+        >
+          <UiSwitch
+            v-model="bySource"
+            :label="t('queue.bySourceSwitch')"
+            :description="t('queue.bySourceSwitchHint')"
+          />
+          <FailedBySource v-if="bySource" :items="items" />
+        </div>
+        <!-- The server's queue isn't read yet: not "nothing queued". -->
+        <UiSkeletonRows
+          v-else-if="!queue.length && !queueSynced"
+          :count="4"
+          action
+          row-class="h-[72px] rounded-[14px] border border-line-2 bg-surface px-4"
+          gap="gap-2"
+        />
         <UiEmpty
-          v-if="!queue.length"
+          v-else-if="!queue.length"
           icon="download"
           :title="t('queue.emptyTitle')"
           :body="t('queue.emptyBody')"
@@ -137,6 +158,7 @@
               :compact="
                 row.item.state === 'queued' || row.item.state === 'done'
               "
+              :show-sources="bySource && tab === 'failed'"
             />
           </div>
         </div>
@@ -173,6 +195,62 @@
           </ul>
         </UiPanel>
 
+        <SlskdMisses
+          v-if="auth.isAdmin.value"
+          :finished="counts.done + counts.failed"
+        />
+        <UiPanel
+          v-if="watchRows.length"
+          :title="t('queue.watches')"
+          :description="t('queue.watchesHint')"
+        >
+          <ul class="flex flex-col gap-3">
+            <li
+              v-for="row in watchRows"
+              :key="row.watch.id"
+              class="flex items-center gap-3"
+            >
+              <RouterLink
+                :to="watchRouteFor(row.watch)"
+                class="flex min-w-0 flex-1 items-center gap-3"
+              >
+                <CoverArt
+                  :src="watchCover(row.watch)"
+                  :name="row.watch.name"
+                  :round="row.watch.kind === 'artist'"
+                  :icon="row.watch.kind === 'artist' ? 'user' : 'playlist'"
+                  rounded="rounded-[6px]"
+                  :letter-size="12"
+                  class="size-9 shrink-0"
+                />
+                <span class="min-w-0">
+                  <span
+                    class="block truncate text-sm font-semibold hover:underline"
+                    >{{ row.watch.name }}</span
+                  >
+                  <span class="block text-xs text-muted">
+                    {{ t('common.tracks', { count: row.count }) }}
+                    <template v-if="row.waiting">
+                      · {{ t('queue.watchWaiting', { count: row.waiting }) }}
+                    </template>
+                  </span>
+                </span>
+              </RouterLink>
+              <a
+                v-if="row.watch.url"
+                :href="row.watch.url"
+                target="_blank"
+                rel="noopener"
+                class="flex size-8 shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-fg"
+                :title="t('queue.openWatchOriginal')"
+                :aria-label="t('queue.openWatchOriginal')"
+              >
+                <AppIcon name="arrow-up-right" :size="15" />
+              </a>
+            </li>
+          </ul>
+        </UiPanel>
+
         <UiPanel v-if="queue.length" :title="t('queue.sources')">
           <ul class="flex flex-col gap-2.5">
             <li
@@ -201,8 +279,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useWindowVirtualizer } from '@tanstack/vue-virtual'
 import AppIcon from '/src/components/ui/AppIcon.vue'
 import UiButton from '/src/components/ui/UiButton.vue'
@@ -210,12 +288,19 @@ import UiEmpty from '/src/components/ui/UiEmpty.vue'
 import UiPanel from '/src/components/ui/UiPanel.vue'
 import UiProgress from '/src/components/ui/UiProgress.vue'
 import UiTabs from '/src/components/ui/UiTabs.vue'
+import UiSkeletonRows from '/src/components/ui/UiSkeletonRows.vue'
 import SourceBadge from '/src/components/ui/SourceBadge.vue'
+import CoverArt from '/src/components/ui/CoverArt.vue'
 import PageHeader from '/src/components/library/PageHeader.vue'
 import QueueItem from '/src/components/queue/QueueItem.vue'
 import DownloadExclusions from '/src/components/queue/DownloadExclusions.vue'
 import CsvImport from '/src/components/queue/CsvImport.vue'
+import SlskdMisses from '/src/components/queue/SlskdMisses.vue'
+import StillMissing from '/src/components/queue/StillMissing.vue'
+import FailedBySource from '/src/components/queue/FailedBySource.vue'
+import UiSwitch from '/src/components/ui/UiSwitch.vue'
 import {
+  queueSynced,
   useDownloadManager,
   useProgressTracker,
   syncQueueFromServer,
@@ -223,8 +308,12 @@ import {
 import { useAuth } from '/src/model/auth'
 import { useLibrary } from '/src/model/library'
 import { useQueuePause } from '/src/model/queuePause'
+import { useStillMissing } from '/src/model/stillMissing'
 import { useUi } from '/src/model/ui'
 import { queueRowEstimate } from '/src/lib/queueList'
+import { shouldJumpToActive } from '/src/lib/queueTab'
+import { queueWatches, watchCover } from '/src/lib/queueWatches'
+import { watchRouteFor } from '/src/lib/watchStats'
 import { useI18n } from '/src/i18n'
 
 const { t } = useI18n()
@@ -236,16 +325,20 @@ const auth = useAuth()
 const stopping = ref(false)
 const ui = useUi()
 const queuePause = useQueuePause()
+const missing = useStillMissing()
 const listRoot = ref(null)
 const scrollMargin = ref(0)
 
 syncQueueFromServer().catch(() => {})
 queuePause.refresh().catch(() => {})
+missing.refresh().catch(() => {})
 
 const queue = computed(() => {
   tracker.queueVersion.value
   return tracker.downloadQueue.value
 })
+
+const watchRows = computed(() => queueWatches(queue.value))
 
 const counts = computed(() => {
   const result = { active: 0, queued: 0, done: 0, failed: 0 }
@@ -253,7 +346,25 @@ const counts = computed(() => {
   return result
 })
 
-const TABS = ['active', 'queued', 'done', 'failed', 'all']
+// The Failed tab's "By source" switch, remembered in this browser.
+const BY_SOURCE_KEY = 'downtify.queue.failedBySource'
+function readBySource() {
+  try {
+    return localStorage.getItem(BY_SOURCE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const bySource = ref(readBySource())
+watch(bySource, (on) => {
+  try {
+    localStorage.setItem(BY_SOURCE_KEY, on ? '1' : '0')
+  } catch {
+    // Private window or blocked storage: the switch still works.
+  }
+})
+
+const TABS = ['active', 'queued', 'done', 'failed', 'missing', 'all']
 const tab = computed(() => {
   const requested = String(route.params.tab || '')
   if (TABS.includes(requested)) return requested
@@ -268,6 +379,12 @@ const tabs = computed(() =>
     ['queued', t('queue.tabQueued'), counts.value.queued],
     ['done', t('queue.tabDone'), counts.value.done],
     ['failed', t('queue.tabFailed'), counts.value.failed],
+    // Saved on the server: stays after a reload, unlike the tabs above.
+    [
+      'missing',
+      t('queue.tabMissing'),
+      missing.loaded.value ? missing.songs.value.length : undefined,
+    ],
     ['all', t('queue.tabAll'), queue.value.length],
   ].map(([id, label, count]) => ({
     id,
@@ -311,9 +428,25 @@ function measureRow(el) {
 
 onMounted(measureOffset)
 watch(
-  () => [tab.value, items.value.length],
+  () => [tab.value, items.value.length, bySource.value],
   () => requestAnimationFrame(measureOffset)
 )
+
+// The "By source" summary sits above the list and grows as failures
+// arrive: the list's offset follows it.
+const failedTools = ref(null)
+let toolsObserver = null
+watch(failedTools, (el) => {
+  toolsObserver?.disconnect()
+  toolsObserver = null
+  if (el && typeof ResizeObserver !== 'undefined') {
+    toolsObserver = new ResizeObserver(() =>
+      requestAnimationFrame(measureOffset)
+    )
+    toolsObserver.observe(el)
+  }
+})
+onBeforeUnmount(() => toolsObserver?.disconnect())
 
 const totalSize = computed(() => virtualizer.value.getTotalSize())
 const rows = computed(() =>
@@ -361,6 +494,16 @@ const activeBatches = computed(() =>
 watch(
   () => counts.value.done,
   () => library.refreshSoon(1500)
+)
+
+watch(tab, (now) => {
+  if (now === 'missing') missing.refresh().catch(() => {})
+})
+
+// A song that finished or failed may join or leave "Still missing".
+watch(
+  () => [counts.value.done, counts.value.failed],
+  () => missing.refreshSoon()
 )
 
 async function toggleQueue(change) {

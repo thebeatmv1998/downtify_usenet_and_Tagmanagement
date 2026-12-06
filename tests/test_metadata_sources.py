@@ -7,7 +7,7 @@ from typing import Any, Optional
 import httpx
 import pytest
 
-from downtify import deezer, itunes
+from downtify.metadata import deezer, itunes
 
 
 class _Resp:

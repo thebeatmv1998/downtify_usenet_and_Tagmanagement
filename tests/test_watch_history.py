@@ -1,20 +1,22 @@
-"""What each watch added, and how (``downtify/watch_history.py``): the
+"""What each watch added, and how (``downtify/monitor/watch_history.py``): the
 sweeps record outcomes, providers, backfills and failures."""
 
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from pathlib import Path
 
-from downtify import monitor
-from downtify.monitor import LibraryStores, PlaylistMonitorDB
-from downtify.track_index import TrackIndex
-from downtify.watch_history import (
+from downtify.core.db.core import Database
+from downtify.library.track_index import TrackIndex
+from downtify.monitor import core as monitor
+from downtify.monitor import retry_backoff
+from downtify.monitor.core import LibraryStores, PlaylistMonitorDB
+from downtify.monitor.watch_history import (
     OUTCOME_DOWNLOADED,
     OUTCOME_LINKED,
     OUTCOME_UNKNOWN,
 )
+from tests.db.helpers import execute
 
 TRACK_A = '4uLU6hMCjMI75M1A2tKUQC'
 TRACK_B = '7ouMYWpwJ422jRcDASZB7P'
@@ -171,8 +173,11 @@ def test_failures_are_kept_until_the_track_succeeds_or_leaves(
     downloader.failing = {TRACK_A, TRACK_B}
     tracks = [_song(TRACK_A, 'Alpha'), _song(TRACK_B, 'Beta')]
 
-    _sweep(monkeypatch, db, downloader, tracks)
-    _sweep(monkeypatch, db, downloader, tracks)
+    # Back to back, as Check now does: no song waits for its next try
+    # (downtify/monitor/retry_backoff.py).
+    with retry_backoff.every_failure():
+        _sweep(monkeypatch, db, downloader, tracks)
+        _sweep(monkeypatch, db, downloader, tracks)
 
     failures = {f['track_id']: f for f in db.history.failures(watch.id)}
     assert set(failures) == {TRACK_A, TRACK_B}
@@ -184,12 +189,13 @@ def test_failures_are_kept_until_the_track_succeeds_or_leaves(
 
     # A works now; B left the playlist.
     downloader.failing = set()
-    _sweep(
-        monkeypatch,
-        db,
-        downloader,
-        [_song(TRACK_A, 'Alpha')],
-    )
+    with retry_backoff.every_failure():
+        _sweep(
+            monkeypatch,
+            db,
+            downloader,
+            [_song(TRACK_A, 'Alpha')],
+        )
     assert db.history.failures(watch.id) == []
     assert _events(db) == [(TRACK_A, OUTCOME_DOWNLOADED, False)]
 
@@ -264,23 +270,28 @@ def test_rows_from_before_the_history_become_unknown_events(tmp_path):
     db.mark_track_downloaded(watch.id, TRACK_A, 'Road Trip/Alpha.mp3')
     db.mark_track_downloaded(watch.id, TRACK_B, 'Road Trip/Beta.mp3')
     assert db.history.events() == []
-    with sqlite3.connect(path) as conn:
-        # A track from the watch's first day, and one from much later;
-        # then back to a database from before the history existed.
-        conn.execute(
-            "UPDATE monitored_playlists SET created_at = '2026-01-01T00:00:00+00:00'"
-        )
-        conn.execute(
-            'UPDATE downloaded_tracks SET downloaded_at = ? WHERE '
-            'track_spotify_id = ?',
-            ('2026-01-01T05:00:00.123456+00:00', TRACK_A),
-        )
-        conn.execute(
-            'UPDATE downloaded_tracks SET downloaded_at = ? WHERE '
-            'track_spotify_id = ?',
-            ('2026-03-01T00:00:00+00:00', TRACK_B),
-        )
-        conn.execute('DROP TABLE watch_events')
+    seed = Database.sqlite(path)
+    # A track from the watch's first day, and one from much later;
+    # then back to a database from before the history existed.
+    execute(
+        seed,
+        "UPDATE monitored_playlists SET created_at = '2026-01-01T00:00:00+00:00'",
+    )
+    execute(
+        seed,
+        'UPDATE downloaded_tracks SET downloaded_at = ? WHERE '
+        'track_spotify_id = ?',
+        '2026-01-01T05:00:00.123456+00:00',
+        TRACK_A,
+    )
+    execute(
+        seed,
+        'UPDATE downloaded_tracks SET downloaded_at = ? WHERE '
+        'track_spotify_id = ?',
+        '2026-03-01T00:00:00+00:00',
+        TRACK_B,
+    )
+    execute(seed, 'DROP TABLE watch_events')
 
     db = PlaylistMonitorDB(path)
     events = db.history.events()

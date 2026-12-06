@@ -39,7 +39,7 @@ from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
-from .cover_art import extract_embedded_cover
+from downtify.tagging.cover_art import extract_embedded_cover
 
 #: Text fields the editor exposes, in the order the UI shows them.
 TEXT_FIELDS = (

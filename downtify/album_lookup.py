@@ -17,8 +17,8 @@ from typing import Any, Optional
 
 from loguru import logger
 
-from . import deezer, itunes
-from .library_catalog import is_blank_or_placeholder
+from downtify.library.catalog import is_blank_or_placeholder
+from downtify.metadata import deezer, itunes
 
 _CACHE: dict[str, Optional[dict[str, Any]]] = {}
 _LOCK = threading.Lock()

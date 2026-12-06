@@ -111,7 +111,7 @@ A configuration that can't be read stops the server at start, with the reason in
 With `"worker": "external"`, Downtify only records what to do and never touches the files: its container can mount the music read-only, and a separate process — with only the music folders and `/data` mounted, no network, no Docker socket — does the moves, restores and expiries:
 
 ```sh
-python -m downtify.trash_worker \
+python -m downtify.library.trash_worker \
   --config /config/trash.json \
   --database /data/downtify_library.db \
   --auth-database /data/downtify_auth.db \
@@ -119,6 +119,8 @@ python -m downtify.trash_worker \
 ```
 
 Each run handles at most `--limit` operations (1–20), prints what it did as JSON (`{"processed": 1, "succeeded": 1, "failed": 0}`) and exits; schedule it every minute or so (a systemd timer, cron, a Kubernetes CronJob). It checks again that whoever asked is still an admin, reading the accounts database read-only, and two runs never work at once. Run it from the same Downtify version as the server, and only while nothing else rewrites the same files.
+
+With `DATABASE_URL` set ([Database](../database.md)), the worker uses PostgreSQL instead: `--database` and `--auth-database` are then optional and ignored, and the library and accounts come from the database `DATABASE_URL` points to.
 
 ## API
 

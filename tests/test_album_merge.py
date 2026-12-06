@@ -9,10 +9,13 @@ from typing import Any, Optional
 
 from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPE2, TRCK
 
-from downtify import album_merge, cover_sources, m3u, manual_playlists
-from downtify.library_catalog import LibraryContext
-from downtify.library_metadata_cache import LibraryMetadataCache
-from downtify.playlist_listing import list_library_playlists
+from downtify import album_merge
+from downtify.library.catalog import LibraryContext
+from downtify.library.metadata_cache import LibraryMetadataCache
+from downtify.playlists import m3u
+from downtify.playlists import manual as manual_playlists
+from downtify.playlists.listing import list_library_playlists
+from downtify.tagging import cover_sources
 
 # Same playable-looking MP3 stream the library-upgrade tests use.
 _MP3_FRAME = b'\xff\xfb\x90\x00' + b'\x00' * 413

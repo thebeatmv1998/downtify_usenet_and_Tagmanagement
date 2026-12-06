@@ -23,10 +23,12 @@ from mutagen.id3 import (
     TRCK,
 )
 
-from downtify import cover_sources, library_upgrade
-from downtify.library_catalog import LibraryContext
-from downtify.library_metadata_cache import LibraryMetadataCache
-from downtify.library_upgrade import (
+from downtify.library.catalog import LibraryContext
+from downtify.library.metadata_cache import LibraryMetadataCache
+from downtify.tagging import cover_sources
+from downtify.tagging.lyrics import Lyrics
+from downtify.upgrade import runner as library_upgrade
+from downtify.upgrade.runner import (
     CATEGORY_ALBUM_COVER,
     CATEGORY_ARTWORK,
     CATEGORY_LYRICS,
@@ -41,7 +43,7 @@ from downtify.library_upgrade import (
     track_findings,
     upgrade_track,
 )
-from downtify.library_upgrade_db import (
+from downtify.upgrade.store import (
     JOB_DONE,
     JOB_QUEUED,
     JOB_SKIPPED,
@@ -52,7 +54,6 @@ from downtify.library_upgrade_db import (
     LibraryUpgradeDB,
     check_is_fresh,
 )
-from downtify.lyrics import Lyrics
 
 
 def test_upgrade_with_central_lyrics_on_another_volume(
@@ -430,6 +431,7 @@ def _stub_cover(monkeypatch: Any, width: Optional[int]) -> None:
         *,
         current: Any = None,
         preference: str = '',
+        px: Optional[int] = None,
     ) -> Any:
         if width is None:
             return None

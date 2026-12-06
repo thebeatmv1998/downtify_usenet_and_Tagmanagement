@@ -31,16 +31,16 @@ from typing import Any, Callable, Optional
 import httpx
 from loguru import logger
 
-from .download_control import DownloadCancelled, sleep_interruptible
-from .library_metadata import read_audio_metadata
-from .slskd_provider import (
+from downtify.download_control import DownloadCancelled, sleep_interruptible
+from downtify.library.metadata import read_audio_metadata
+from downtify.sources.slskd import (
     _alnum_only,
     _file_basename,
     _int_setting,
     _normalize_search_text,
     _primary_title,
 )
-from .track_tag_match import (
+from downtify.tagging.track_tag_match import (
     duration_tolerances_from_settings,
     media_duration_matches_song,
     snapshot_spotify_metadata,

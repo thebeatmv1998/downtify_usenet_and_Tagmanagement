@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
     onMessage: vi.fn(),
     download: vi.fn(),
     downloadBatch: vi.fn(),
+    open: vi.fn(),
     removeQueueItem: vi.fn(),
     clearQueue: vi.fn(),
     stopAllDownloads: vi.fn(),
@@ -380,6 +381,114 @@ describe('queue index lifecycle', () => {
       youtube_id: 'generated-video',
     })
     expect(result.filename).toBe('generated.mp3')
+  })
+
+  it('requeues a URL-less failed import for provider search using the same job ID', async () => {
+    const failed = job('csv:import:0', {
+      status: 'error',
+      message: [{ type: 'missing', loc: ['query', 'url'] }],
+    })
+    send(failed)
+    const item = tracker.getBySong(failed.song)
+    await manager.retry(item.song)
+
+    expect(fixture.api.download).not.toHaveBeenCalled()
+    expect(fixture.api.downloadBatch).toHaveBeenCalledWith({
+      songs: [
+        expect.objectContaining({ ...failed.song, _match_by_metadata: true }),
+      ],
+      generate_m3u: false,
+    })
+    expect(tracker.downloadQueue.value).toHaveLength(1)
+    expect(tracker.getBySong(failed.song)).toBe(item)
+    expect(item.state).toBe('queued')
+  })
+
+  it('asks for a playlist saved as one album only when wanted', async () => {
+    const songs = [job('a').song, job('b').song]
+    await manager.fromSongs(songs, {
+      playlistUrl: 'https://open.spotify.com/playlist/x',
+      coverUrl: 'https://img/playlist.jpg',
+      asAlbum: true,
+    })
+    expect(fixture.api.downloadBatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        as_album: true,
+        cover_url: 'https://img/playlist.jpg',
+      })
+    )
+    await manager.fromSongs(songs, {
+      playlistUrl: 'https://open.spotify.com/playlist/x',
+    })
+    expect(fixture.api.downloadBatch.mock.lastCall[0]).not.toHaveProperty(
+      'as_album'
+    )
+  })
+
+  it('queues a Deezer playlist link as a playlist (folder and M3U)', async () => {
+    // A Charts tile hands fromURL the playlist's own deezer.com link (#775).
+    fixture.api.open.mockResolvedValue({
+      data: [job('deezer-1').song, job('deezer-2').song],
+    })
+    for (const url of [
+      'https://www.deezer.com/playlist/1728093421',
+      'https://www.deezer.com/fr/playlist/1728093421',
+    ]) {
+      await manager.fromURL(url)
+      expect(fixture.api.downloadBatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ playlist_url: url })
+      )
+    }
+  })
+
+  it('keeps a Deezer album link a loose batch', async () => {
+    fixture.api.open.mockResolvedValue({ data: [job('deezer-1').song] })
+    await manager.fromURL('https://www.deezer.com/album/302127')
+    expect(fixture.api.downloadBatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ playlist_url: '' })
+    )
+  })
+
+  it('keeps a failed retry visible when the search queue rejects it', async () => {
+    const item = tracker.appendSong(job('csv:import:0').song)
+    item.setError()
+    fixture.api.downloadBatch.mockRejectedValueOnce({
+      response: { data: { detail: 'Downloader not ready' } },
+    })
+    await manager.retry(item.song)
+    expect(item).toMatchObject({
+      state: 'failed',
+      message: 'Downloader not ready',
+    })
+  })
+
+  it('continues to retry a failed track with a URL through the URL endpoint', async () => {
+    const song = { song_id: 'video', url: 'https://youtu.be/generated' }
+    const item = tracker.appendSong(song)
+    item.setError()
+    await manager.retry(song)
+    expect(fixture.api.download).toHaveBeenCalledWith(song)
+    expect(fixture.api.downloadBatch).not.toHaveBeenCalled()
+    expect(item.state).toBe('done')
+  })
+
+  it('waits a retried failed track in the queue until the server starts it', async () => {
+    let finish
+    fixture.api.download.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    const song = { song_id: 'waiting', url: 'https://youtu.be/waiting' }
+    const item = tracker.appendSong(song)
+    item.setError()
+    const retrying = manager.retry(song)
+    expect(item.state).toBe('queued')
+    send({ song, status: 'downloading', progress: 5, message: '' })
+    expect(item.state).toBe('active')
+    finish({ data: 'waiting.mp3' })
+    await retrying
+    expect(item.state).toBe('done')
   })
 
   it('retries with a SoundCloud track instead of an earlier video', async () => {

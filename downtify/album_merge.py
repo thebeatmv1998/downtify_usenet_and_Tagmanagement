@@ -36,18 +36,14 @@ from typing import Any, Callable, Optional
 
 from loguru import logger
 
-from . import (
-    album_covers,
-    cover_sources,
-    deezer,
-    itunes,
-    library_cleanup,
-    m3u,
-    spotify,
+from downtify import album_covers
+from downtify.downloads.downloader import (
+    _AUDIO_EXTENSIONS,
+    _sanitize,
+    embed_metadata,
 )
-from . import lyrics as lyrics_mod
-from .downloader import _AUDIO_EXTENSIONS, _sanitize, embed_metadata
-from .library_catalog import (
+from downtify.library import cleanup as library_cleanup
+from downtify.library.catalog import (
     LibraryContext,
     album_artist_of,
     fold_text,
@@ -56,14 +52,18 @@ from .library_catalog import (
     song_from_entry,
     song_key,
 )
-from .library_metadata import read_audio_metadata
-from .library_paths import (
+from downtify.library.metadata import read_audio_metadata
+from downtify.library.paths import (
     library_file_root,
     library_stored_path,
     locate_library_file,
     slskd_dir_from_downloader,
 )
-from .library_paths_cache import invalidate_library_paths_cache
+from downtify.library.paths_cache import invalidate_library_paths_cache
+from downtify.metadata import deezer, itunes, spotify
+from downtify.playlists import m3u
+from downtify.tagging import cover_sources
+from downtify.tagging import lyrics as lyrics_mod
 
 #: How many tracks of one artist are looked up in a single detection
 #: pass. A source lookup each, so this bounds a mistake (a huge artist

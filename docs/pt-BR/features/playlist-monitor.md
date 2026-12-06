@@ -28,7 +28,7 @@ O Downtify mantém uma tarefa em segundo plano rodando a cada 60 segundos. A cad
 3. Baixa as faixas novas pelo mesmo pipeline de um download manual
 4. Atualiza o arquivo M3U da playlist (se a geração de M3U estiver ativada)
 
-A primeira verificação, que começa assim que você adiciona o monitoramento, baixa tudo o que já está na playlist; as seguintes baixam só o que foi acrescentado desde então. "Já baixado" é registrado em um pequeno banco SQLite (`downtify_monitor.db` em `/data`), e não conferindo a pasta de downloads — então mover um arquivo baixado para outro lugar do disco (para a sua própria organização de biblioteca, outro disco, onde for) **não** faz o Downtify achar que ele sumiu e baixá-lo de novo na próxima verificação.
+A primeira verificação, que começa assim que você adiciona o monitoramento, baixa tudo o que já está na playlist; as seguintes baixam só o que foi acrescentado desde então. "Já baixado" é registrado em um pequeno banco SQLite (`downtify_monitor.db` em `/data`; com PostgreSQL, no banco PostgreSQL), e não conferindo a pasta de downloads — então mover um arquivo baixado para outro lugar do disco (para a sua própria organização de biblioteca, outro disco, onde for) **não** faz o Downtify achar que ele sumiu e baixá-lo de novo na próxima verificação.
 
 Uma varredura separada roda a cada hora e confere se o arquivo de cada faixa baixada ainda está lá. Arquivos realmente excluídos (e não movidos) são esquecidos nesse momento, então a faixa volta a ser elegível para download — na próxima verificação do monitoramento depois dessa varredura horária, não na hora.
 
@@ -51,6 +51,22 @@ Você também pode começar a monitorar pela página de uma playlist: cole o lin
 ## Playlists do Deezer
 
 Playlists públicas do Deezer são monitoradas como qualquer outra: cole o link na aba **Playlists**, use **Monitorar novas faixas** na página da playlist, ou escolha **Monitorar novas faixas** no menu **⋯** do card de uma playlist nas [Paradas de sucesso](charts.md). Não precisa de conta no Deezer, e todas as faixas são buscadas, por maior que seja a playlist. As músicas são baixadas pelas suas [fontes de áudio](download-settings.md) como qualquer outro link do Deezer, e a playlist ganha o arquivo M3U, a capa e a entrada na Biblioteca como uma do Spotify — mesmo com os arquivos M3U desligados, a Biblioteca guarda quais músicas pertencem a ela. Só playlists públicas podem ser monitoradas, e um link de **artista** do Deezer pode ser baixado, mas não monitorado.
+
+## Mixes do Spotify feitos para você
+
+Daily Mix, Descobertas da Semana, Radar de Novidades, os mixes de humor, gênero, década e artista, as rádios e o No Repeat são montados pelo Spotify para uma única pessoa. O link abre a versão dessa pessoa só enquanto ela está conectada ao Spotify. O Downtify lê o Spotify sem conta (ele nunca pede o seu login do Spotify), então para esses links recebe a versão que o Spotify mostra para quem não entrou — muitas vezes com músicas completamente diferentes. Monitorar um deles baixa essas músicas, não as suas.
+
+O Downtify reconhece essas playlists pelo id e:
+
+- pergunta antes de monitorar uma (**Monitorar mesmo assim** segue com a versão sem login);
+- mostra um aviso na página do link, acima das músicas;
+- marca o monitoramento de uma com o selo **Mix pessoal** ao lado de **Spotify** na página Monitor e na página do monitoramento.
+
+Para ficar com a sua versão, copie as músicas para uma playlist sua no Spotify (selecione todas, **Adicionar à playlist**) e monitore essa playlist: uma playlist criada por você é igual para todo mundo. Playlists editoriais como Today's Top Hits ou "This Is …" também são iguais para todos e não são marcadas.
+
+Ou deixe o [Companheiro do Spotify](spotify-companion.md) ler a sua própria versão: uma extensão de navegador opcional que roda onde você está conectado ao Spotify, então o seu login do Spotify nunca chega ao Downtify.
+
+Se um mix já foi monitorado, a página **Atividade e músicas** dele (veja [abaixo](#activity-and-storage-per-watch)) lista as músicas que ele trouxe, para você achar e apagar as que não deveriam estar lá.
 
 ## Playlists do YouTube Music
 
@@ -144,11 +160,12 @@ Depois que o servidor adiciona o monitoramento, o botão vira um link para o **M
 | A cada 6 horas | 360 | |
 | A cada 12 horas | 720 | |
 | Todo dia | 1 440 | Playlists que mudam devagar |
+| A cada 3 dias | 4 320 | |
 | Toda semana | 10 080 | Playlists atualizadas semanalmente |
 | A cada 2 semanas | 20 160 | |
 | Todo mês | 43 200 | Arquivo ou playlists raramente atualizadas |
 
-Você pode mudar o intervalo de uma playlist existente a qualquer momento pelo cartão do monitor, sem removê-la e adicioná-la de novo.
+Você pode mudar o intervalo de uma playlist existente a qualquer momento pelo cartão do monitor, sem removê-la e adicioná-la de novo. Ou para muitos monitoramentos de uma vez: veja [Alterar muitos monitoramentos de uma vez](#changing-many-watches-at-once).
 
 ## Gerenciando playlists monitoradas
 
@@ -171,6 +188,17 @@ Em cada linha:
 
 **Atividade** e **Armazenamento** são colunas como as outras: esconda ou redimensione em **Colunas**.
 
+### Alterar muitos monitoramentos de uma vez
+
+Clique em **Selecionar** acima da lista para mostrar uma caixa em cada linha. Marque os monitoramentos (Shift+clique marca todos entre dois cliques) ou use **Selecionar todos os exibidos**, que respeita a busca e o filtro **Todos / Pausados**. A barra acima da lista aplica uma mesma mudança a todos os marcados:
+
+- **Mudar verificações para…** — o mesmo intervalo para todos
+- **Pausar** / **Retomar**
+- **Verificar agora** — verifica os ativos na hora
+- **Parar de monitorar** — após confirmação; os arquivos baixados ficam
+
+Funciona do mesmo jeito nas abas **Playlists** e **Artistas**. Os marcados continuam marcados quando a busca muda. **Concluir** (ou **Esc**) sai da seleção; trocar de aba a limpa.
+
 ### Editando um monitoramento
 
 Clique no nome de um monitoramento ou no botão **Editar** dele. A janela mostra o link completo que está sendo seguido, com **Copiar link** e **Abrir original**, além de quando o monitoramento foi adicionado, quando foi verificado pela última vez e quantas faixas ou lançamentos tem. Você pode mudar:
@@ -182,6 +210,18 @@ Clique no nome de um monitoramento ou no botão **Editar** dele. A janela mostra
 - **Verificar a cada** e **Ativo**.
 
 Isso é útil para playlists "ao vivo" que são substituídas: abra o monitoramento para conferir qual playlist ele realmente segue e cole a nova se ela mudou.
+
+## Monitoramentos que não podem ser lidos
+
+Cada verificação começa lendo as músicas da playlist (ou os lançamentos do artista). Quando isso falha — a playlist foi apagada ou ficou privada, o serviço mudou ou não respondeu —, o monitoramento não recebe músicas novas, e antes isso só aparecia no log.
+
+Agora, depois de três verificações seguidas com falha:
+
+- o monitoramento mostra um selo vermelho **Não dá para ler** na página do Monitor (passe o mouse por cima para ver o motivo, desde quando e o erro), e a página dele diz por quê;
+- o filtro **Não dá para ler** ao lado de **Todos** lista só esses monitoramentos;
+- a [notificação](notifications.md) de **monitoramentos** avisa, uma vez.
+
+O motivo é um palpite a partir do erro: _não encontrada — apagada ou ficou privada?_, _o serviço não respondeu_ ou _o Spotify mudou o player_. A primeira verificação que consegue ler de novo tira o selo, com uma mensagem "funcionando de novo" se o alerta tiver saído. As contagens ficam em `<data>/watch_reads.json`, então sobrevivem a um reinício; apagar um monitoramento esquece a contagem dele.
 
 ## Ordenação
 
@@ -221,6 +261,19 @@ Downloads manuais de playlists/álbuns e importações por CSV se comportam da m
 
 Com [Salvar a capa da playlist](playlist-cover-art.md) ligado, a capa é buscada uma vez por varredura que tem faixas para baixar — antes da primeira delas, para que a pasta se pareça com a playlist enquanto se enche. Uma varredura que não acha nada novo não a busca de novo.
 
+## Quando uma playlist é renomeada no serviço
+
+Renomeie uma playlist monitorada no Spotify, no YouTube Music ou no Deezer e a próxima verificação a renomeia no Downtify também. O nome chega junto com as músicas, então isso não custa nenhuma requisição a mais.
+
+- O monitoramento, a playlist da Biblioteca e o M3U dela ficam com o novo nome. A capa acompanha o M3U, e as músicas ocultas, o compartilhamento e os favoritos são mantidos.
+- **Os arquivos de áudio ficam onde estão.** As músicas já baixadas continuam na pasta do nome antigo, e o novo M3U aponta para elas lá, então nada é baixado de novo. Músicas novas vão para a pasta do novo nome.
+- **O Navidrome acompanha.** A playlist do próprio Downtify no Navidrome mantém o id e recebe o novo nome, então players que a fixaram continuam com ela. Com a importação de M3U ligada, a importação do M3U antigo feita pelo Navidrome é removida e o M3U renomeado é importado na varredura seguinte.
+
+O nome antigo é mantido em dois casos, e o log diz o motivo:
+
+- Você deu à playlist um nome próprio com **Renomear** na Biblioteca. Esse nome é seu, e o novo nome da origem não o sobrescreve.
+- Outra playlist já tem o novo nome. As duas nunca são mescladas.
+
 ## O que acontece com músicas que saem de uma playlist
 
 Playlists "ao vivo" (o *Top 50* do Spotify, o *Descobertas da Semana*, paradas editoriais) mudam toda semana. O Downtify trata um monitoramento como uma **fonte de música nova**, nunca como algo que governa o que você guarda:
@@ -248,7 +301,7 @@ Se um arquivo realmente some — você o tirou da pasta de downloads, ou o exclu
 
 ## Armazenamento
 
-O estado do monitor fica em um banco SQLite em `/data/downtify_monitor.db`. O banco registra:
+O estado do monitor fica em um banco SQLite em `/data/downtify_monitor.db`, o backend padrão. Com PostgreSQL ([Banco de dados](../database.md)), os mesmos registros ficam no banco PostgreSQL. O banco registra:
 
 - Cada monitoramento (tipo, ID de playlist do Spotify ou do YouTube Music ou ID de canal do YouTube Music, nome, URL, intervalo, estado ativo, hora da última verificação). Se um monitoramento é do Spotify ou do YouTube Music é lido do URL guardado, então não é preciso uma coluna extra.
 - Cada faixa baixada com sucesso por monitoramento, incluindo o nome do arquivo no disco
@@ -283,6 +336,28 @@ A página de um monitoramento mostra também:
 - **Abrir na Biblioteca** (a página da playlist, ou a do artista num monitoramento de artista), **Abrir original** e **Verificar agora**
 
 O id do monitoramento (`#12`) aparece ao lado do nome, então dois monitoramentos do mesmo link — duas contas seguindo uma playlist, por exemplo — podem ser diferenciados.
+
+### Os lançamentos de um artista
+
+A página de um acompanhamento de artista também lista todo o catálogo dele na última verificação: cada lançamento que YouTube Music, Deezer e MusicBrainz listam (o mesmo álbum vindo de duas fontes aparece uma vez), em álbuns, mixtapes, EPs, singles e lançamentos ao vivo, coletâneas e remixes. Cada um mostra o que a biblioteca tem dele: **Completo** com o número de faixas, **Em parte**, **Para baixar**, **Anterior ao acompanhamento** (um acompanhamento com **Só lançamentos novos** o pulou), **Não acompanhado** (um tipo ou categoria que o acompanhamento não baixa) ou **Desativado**. Participações e bootlegs têm o próprio filtro e nunca são baixados.
+
+**Verificar o que eu tenho** lê a lista de faixas de cada lançamento e compara com toda a biblioteca, do jeito que o acompanhamento de artistas compara músicas (mesmo artista e título, mesma duração), não importa quem as baixou. Assim, um álbum que você tinha antes do acompanhamento aparece como **Completo**, e a seta ao lado de um lançamento lista as faixas, cada uma marcada como na sua biblioteca ou faltando. Nada é baixado. Roda em segundo plano e é lento para artistas grandes, já que o MusicBrainz permite uma requisição por segundo. As listas ficam guardadas, então uma verificação posterior só lê os lançamentos ainda não lidos; uma verificação normal também guarda as listas dos lançamentos que baixa.
+
+**Baixar o que falta** então baixa as músicas que você não tem de cada lançamento que o acompanhamento baixa (ativado, ou de um tipo e categoria acompanhados), mesmo os já processados, como uma verificação que você acompanha na **fila**. Antes pergunta, com o número de músicas. As músicas que já estão na sua biblioteca são vinculadas, não baixadas de novo, e os lançamentos que o acompanhamento não baixa ficam como estão: ative um antes para incluí-lo.
+
+O interruptor ao lado de um lançamento tem prioridade sobre o acompanhamento, como o monitoramento por álbum do Lidarr. Ligado, baixa o lançamento mesmo que o tipo não seja acompanhado ou que tenha saído antes do início do acompanhamento, e uma verificação começa na hora. Desligado, deixa de baixá-lo. As músicas que já estão na biblioteca ficam nos dois casos. **Do MusicBrainz, baixar também** escolhe, só para este artista, quais categorias de lançamento que só o MusicBrainz distingue são baixadas: mixtapes e trilhas sonoras por padrão; álbuns ao vivo, coletâneas, remixes, mixes de DJ e demos quando ativados.
+
+### Procurados
+
+A aba **Procurados** da página Monitor, ao lado de **Playlists** e **Artistas**, é uma única lista de tudo o que seus acompanhamentos de artistas deveriam baixar e a biblioteca ainda não tem por inteiro. Para cada acompanhamento de artista seu (um administrador vê os de todos), lista cada lançamento que o acompanhamento baixa (ativado, ou de um tipo e categoria acompanhados) e que está **Em parte** ou **Para baixar**, com quantas músicas a biblioteca tem dele (“tenho de total”). Acompanhamentos pausados ficam de fora, assim como um lançamento cujo interruptor você desliga. Os lançamentos são agrupados por artista, cada grupo com um link para a página do acompanhamento e o **Baixar o que falta** desse artista. No topo, um resumo conta as músicas que faltam e os lançamentos a que pertencem, e quantos lançamentos ainda não foram verificados. Uma caixa de busca e um filtro de tipo restringem a lista.
+
+Um lançamento com o selo **Ainda não verificado** é um cuja lista de faixas ainda não foi lida (por **Verificar o que eu tenho**, veja [Os lançamentos de um artista](#an-artists-releases)), então seu tamanho não é conhecido: mesmo que o catálogo informe um número de faixas, ele pode já estar na sua biblioteca. Mostra o selo em vez de um número, não entra nas músicas que faltam, e seu artista é citado numa linha **Ainda não verificados** acima da lista (os primeiros nomes e depois “e mais 85”). O **Baixar o que falta** de um artista fica disponível quando ele tem músicas que se sabe que faltam ou lançamentos ainda não verificados.
+
+**Verificar todos os artistas** executa **Verificar o que eu tenho** em cada um desses artistas, um por vez, em segundo plano. É lento para artistas grandes, já que o MusicBrainz permite uma requisição por segundo. **Parar** encerra a leitura do artista atual no próximo lançamento dele: o que foi lido fica guardado, e um **Verificar todos os artistas** posterior continua dali.
+
+**Baixar tudo o que falta** pergunta antes, com o número de músicas (e, se houver lançamentos ainda não verificados, avisando que o que falta neles se soma: **Verificar todos os artistas** antes dá um número exato), e então executa o **Baixar o que falta** de cada artista, um por vez. As músicas são baixadas na **fila**. **Parar** deixa o artista em andamento terminar e então para.
+
+Só um dos dois roda por vez, e a execução de outra conta também bloqueia a sua. Você vê o andamento da sua própria execução (um administrador vê qualquer uma), e ambos ficam bloqueados no modo só biblioteca. A linha de andamento conta o artista em curso (“Verificando 1 de 87: Ace”) e mostra “Parando…” depois de **Parar**, até a execução terminar.
 
 ## De onde veio uma música
 

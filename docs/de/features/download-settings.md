@@ -34,6 +34,16 @@ Das heruntergeladene Audio wird für jedes verlustbehaftete Format mit der gewä
 Das Audio von YouTube reicht höchstens bis etwa **128–160 kbps** (AAC oder Opus), und Downtify lädt immer den besten verfügbaren Stream. Mit 256 oder 320 kbps kodiert, entstehen größere Dateien, die diese Quelle originalgetreu bewahren, aber keine Details zurückbringen können, die die Quelle nie hatte. Wähle eine niedrigere Bitrate, wenn dir die Dateigröße wichtiger ist.
 :::
 
+## Zu meidende Formate
+
+Downloads bringen nie eine Datei in diesen Formaten in deine Bibliothek, egal aus welcher Quelle. slskd lässt solche Dateien bei der Auswahl weg, was auch immer seine eigene Formatliste und **Nur gelistete Formate erlauben** sagen, und eine Quelle, die trotzdem eine liefert (Deemix oder eine Datei, die slskd schon hatte), gilt als hätte sie nichts gefunden, sodass die nächste Quelle versucht wird. YouTube- und SoundCloud-Downloads werden ins **Format** oben umgewandelt und ergeben nie eine. Das Download-Format selbst kann nicht gemieden werden. Dateien, die schon in der Bibliothek sind, wandelt der Doctor unter **Formate umwandeln** um.
+
+## Heruntergeladenes Audio prüfen
+
+**Einstellungen → Downloads und Dateien → Heruntergeladenes Audio prüfen** (standardmäßig an) dekodiert jeden von YouTube oder SoundCloud heruntergeladenen Titel einmal, direkt nach dem Download und bevor er ins **Format** oben umgewandelt wird – die Prüfung wirkt also mit jedem Format. Sie vergleicht die Länge, die sich tatsächlich dekodieren lässt, mit der Länge im Dateikopf und mit der Länge, die YouTube (oder SoundCloud) für das Video angibt. Hin und wieder liefert YouTube einen beschädigten Stream – meist sein Premium-Opus-Format (774, das yt-dlp wählt, wenn deine Cookies zu einem YouTube-Premium-Konto gehören): Der Dateikopf sagt 59 Minuten, aber nur zweieinhalb lassen sich dekodieren, oder das Dekodieren läuft in Tausende Fehler. Unverändert umgewandelt, würde daraus eine sauber wirkende Datei, die zu kurz ist oder stottert. Stattdessen wird er gelöscht und das nächstbeste Format desselben Videos heruntergeladen, bis zu drei weitere; die Warteschlange zeigt währenddessen *Checking audio*. Kommt jedes Format beschädigt an, schlägt der Download mit einer entsprechenden Meldung fehl, und nichts wird behalten.
+
+Als beschädigt gilt ein Download, der mehr als 3 Sekunden oder 10 % (je nachdem, was mehr ist) kürzer dekodiert, als sein Dateikopf oder die Länge des Videos angibt, oder dessen Dekodieren 50 oder mehr Fehler meldet; ein sauberer Download meldet keinen. Die Prüfung kostet pro Titel einen Moment. Kann ffmpeg sie nicht ausführen, bleibt die Datei erhalten, und der Grund wird protokolliert. **Audio ersetzen** durchläuft dieselbe Prüfung; Dateien von slskd und Deemix werden nicht dekodiert. Schalte die Einstellung aus, um jeden Download so zu behalten, wie er ankommt.
+
 ## Vorlage für den Dateinamen
 
 Die Standardvorlage für den Dateinamen lautet:
@@ -82,7 +92,7 @@ Steuert, wie viele Songs gleichzeitig heruntergeladen werden. Wähle eine Vorein
 | **8** | Schneller bei großen Playlists |
 | **bis 30** | Am besten für sehr schnelle Verbindungen; braucht mehr CPU und Bandbreite und erhöht die Chance, von YouTube gedrosselt zu werden. |
 
-Das Limit gilt für jeden Batch-Download — Playlist-/Album-Downloads, den Batch-Queue-Endpunkt und CSV-[Bibliotheksimporte](library-import.md) — sowie für die Abfragen der Synchronisierung der **[Vorhandenen Musikordner](external-library.md)** (Songtexte, Cover, Genre). Es gilt **nicht** für die Durchläufe der Playlist-Überwachung, die neue Titel einzeln herunterladen. Eine Änderung dieses Werts in den Einstellungen wirkt sofort ohne Neustart; der Server begrenzt jeden Wert außerhalb von `1–30`.
+Das Limit gilt für jeden Batch-Download — Playlist-/Album-Downloads, den Batch-Queue-Endpunkt und CSV-[Bibliotheksimporte](library-import.md) — sowie für die Abfragen der Synchronisierung der **[Vorhandenen Musikordner](external-library.md)** (Songtexte, Cover, Genre). Es gilt auch für die Prüfungen der [Playlist-Überwachung](playlist-monitor.md): Die Downloads einer Überwachung warten wie alle anderen auf einen freien Platz und stehen solange als wartend in der Warteschlange. Viele Überwachungen auf einmal hinzuzufügen, **Jetzt prüfen** oder **Alle fehlenden herunterladen** starten so nie mehr Downloads als hier eingestellt. Eine Änderung dieses Werts in den Einstellungen wirkt sofort ohne Neustart; der Server begrenzt jeden Wert außerhalb von `1–30`.
 
 ## Pause zwischen Downloads
 
@@ -127,20 +137,17 @@ Diese `cover.jpg` teilen sich alle Titel im Albumordner. Löscht du einen Titel 
 
 ## Cover-Auflösung
 
-Nur relevant, wenn **Cover herunterladen** (oben) an ist. Legt die Zielgröße (Breite und Höhe in Pixeln) fest, die Downtify für eingebettete Cover von **YouTube Music** oder **Deezer** anfordert. Wähle eine Voreinstellung (300, 600, 800, 1000, 1200) oder ziehe den Schieberegler irgendwo zwischen **300 und 1200**; der aktuelle Wert in Pixeln steht daneben. Standard ist 600.
+Nur relevant, wenn **Cover herunterladen** (oben) an ist. **Covergröße** ist die Größe, die das eingebettete Cover jedes Downloads anstrebt, in Pixeln (Breite und Höhe). Wähle eine Voreinstellung (600, 1000, 1200, 1400, 2000) oder gib einen Wert von **300 bis 3000** ein. Standard ist 1200.
 
-Das ist nützlich, wenn du deine Bibliothek in einen Medienserver wie Plex einspeist, der Cover in höherer Auflösung anzeigt, als Downtify standardmäßig einbettet.
+Ist das Cover der eigenen Quelle eines Titels kleiner — das größte von Spotify hat 640 px, das von Deezer 1000 px —, fragt Downtify Spotify, iTunes, YouTube Music und Deezer gleichzeitig nach dem Cover desselben Titels, jeweils in der Covergröße, und bettet das größte ein. Ein Cover zählt nur, wenn Künstler und Titel zum Titel passen, damit nie das Cover eines anderen Songs verwendet wird.
 
-Die beiden Quellen setzen die Einstellung unterschiedlich um, da nur eine von ihnen tatsächlich auf Abruf skaliert werden kann:
+Cover werden nie vergrößert. iTunes und YouTube Music verkleinern ihr Originalbild auf die angefragte Größe und schicken das Original selbst, wenn es kleiner ist — die meisten Veröffentlichungen haben dort 1400 px oder mehr. Deezer bietet nur vier feste Größen (56, 250, 500 und 1000 px); die kleinste, die die Covergröße erreicht, wird verwendet. Erreicht keine Quelle die Covergröße, wird das größte gefundene Cover eingebettet, und das Log vermerkt es.
 
-- Thumbnails von **YouTube Music** lassen sich durch Ändern ihrer URL skalieren — am echten CDN geprüft, liefern die höheren Voreinstellungen bei den meisten Covern tatsächlich mehr Details (nicht nur Hochskalierung), bis zur Auflösung des Quellbilds selbst.
-- **Deezer** bietet für das Cover jedes Titels, Albums, Künstlers oder jeder Playlist nur vier feste Größen (56, 250, 500 und 1000 px) — eine Zwischengröße gibt es nicht. Downtify wählt die kleinste dieser vier, die mindestens so groß ist wie der eingestellte Wert (bei 300 px gibt es die 500-px-Version, da es keine exakte 300-px-Größe gibt); wer mehr als 1000 px verlangt, bekommt ebenfalls die 1000-px-Version, die größte von Deezer.
+**Mindestgröße des Covers** (standardmäßig aus) hebt dieses Ziel an: Ein Cover muss den größeren der beiden Werte erreichen, und Knöpfe für die **Covergröße** unter dem Minimum sind ausgegraut.
 
-::: info Cover aus Spotify sind nicht betroffen
-Downtify bettet bereits das **größte** Cover ein, das Spotifys öffentliche Embed-API für von Spotify aufgelöste Titel/Alben/Playlists anbietet — eine größere Größe gibt es nicht. Diese Einstellung hebt nur die Obergrenze für Titel an, die über YouTube Music aufgelöst werden (Freitextsuche, YouTube-URLs und jeder Spotify-Titel, der für das eigentliche Audio erneut YouTube Music zugeordnet wird) oder über Deezer (ein eingefügter Deezer-Link oder ein Titel aus den [Charts](charts.md)).
-:::
+Um Cover, die schon in deiner Bibliothek liegen, auf diese Größe zu bringen, starte **Bibliothek verbessern** mit der Kategorie für Cover; standardmäßig verbessert sie Cover unter 1200 px.
 
-Eine Änderung dieses Werts in den Einstellungen wirkt sofort, auch für die gerade geöffnete Suchseite — sie erfordert kein erneutes Herunterladen von etwas, das schon auf der Festplatte liegt.
+Eine Änderung dieses Werts in den Einstellungen wirkt sofort — sie erfordert kein erneutes Herunterladen von etwas, das schon auf der Festplatte liegt.
 
 ## Vorhandene Dateien überschreiben
 
@@ -224,3 +231,6 @@ Downtify bettet die folgenden Tags in jede heruntergeladene Datei ein, unabhäng
 | Jahr | Spotify-Embed (Abruf auf Titelebene) |
 | Cover | Spotify-Embed (Cover auf Titelebene) bei von Spotify aufgelösten Titeln; sonst YouTube-Music-Thumbnail oder Deezer-Cover. Optional — siehe [Cover herunterladen](#download-cover-art) und [Cover-Auflösung](#cover-art-resolution) |
 | Songtext | lrclib (falls aktiviert) |
+| ISRC | Deezer, nur wenn er sicher ist. Optional — **ISRC-Codes schreiben** (siehe unten) |
+
+Der **ISRC** ist der Code, den ein Label einer Aufnahme gibt, etwa `USCM51600061`. Ist **Einstellungen → Tags und Songtexte → ISRC-Codes schreiben** an (Standard), wird jeder neue Download bei Deezer nachgeschlagen: Ein Deezer-Download übernimmt den Code seines eigenen Titels; jeder andere wird nach Künstler, Titel und Länge gesucht, und der Code wird nur geschrieben, wenn alle Treffer übereinstimmen. Ein Song, den Deezer nicht eindeutig findet, bekommt keinen Code statt eines falschen. Die Künstlerbeobachtung und die Duplikatprüfung vergleichen Songs zuerst über diesen Code, sodass dieselbe Aufnahme auch erkannt wird, wenn zwei Kataloge sie unterschiedlich benennen. Dateien, die schon in deiner Bibliothek sind, werden nicht verändert, und Navidrome erkennt Songs nicht am ISRC, das Schreiben ändert dort also nichts.

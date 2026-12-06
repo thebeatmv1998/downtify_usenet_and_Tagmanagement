@@ -8,8 +8,10 @@ from typing import Any
 
 import pytest
 
-from downtify import api, download_control
-from downtify.downloader import Downloader
+from downtify import download_control
+from downtify.downloads.downloader import Downloader
+from downtify.services import downloads as download_service
+from downtify.web.routes import fork as api
 
 
 def test_a_stop_cancels_old_generations_but_not_new_ones():
@@ -266,7 +268,7 @@ def test_old_worker_cannot_repopulate_queue_after_stop(monkeypatch):
 
     with pytest.raises(download_control.DownloadCancelled):
         asyncio.run(
-            api._run_download({'song_id': 'old', 'name': 'Old'}, 'old')
+            download_service.run_download({'song_id': 'old', 'name': 'Old'}, 'old')
         )
 
     assert api.state.download_jobs == {}

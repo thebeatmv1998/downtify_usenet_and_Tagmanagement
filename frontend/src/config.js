@@ -1,12 +1,14 @@
+const location =
+  typeof window === 'undefined' ? null : window.location
 const config = {
-  PROTOCOL: process.env.PROTOCOL || window.location.protocol,
+  PROTOCOL: process.env.PROTOCOL || location?.protocol || 'http:',
   WS_PROTOCOL:
-    process.env.WS_PROTOCOL || window.location.protocol === 'https:'
+    process.env.WS_PROTOCOL || location?.protocol === 'https:'
       ? 'wss:'
       : 'ws:',
-  BACKEND: process.env.BACKEND || window.location.hostname,
-  PORT: process.env.PORT || window.location.port,
-  WS_PORT: process.env.WS_PORT || window.location.port,
+  BACKEND: process.env.BACKEND || location?.hostname || 'localhost',
+  PORT: process.env.PORT || location?.port || '',
+  WS_PORT: process.env.WS_PORT || location?.port || '',
   BASEURL: process.env.BASEURL || '',
 }
 

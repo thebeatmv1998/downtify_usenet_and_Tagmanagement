@@ -34,6 +34,16 @@ A letöltött hang minden veszteséges formátumnál a választott bitrátán k�
 A YouTube hangja legfeljebb nagyjából **128–160 kbps**-ig terjed (AAC vagy Opus), a Downtify pedig mindig a legjobb elérhető adatfolyamot tölti le. 256 vagy 320 kbps-en kódolva nagyobb fájlokat kapsz, amelyek hűen megőrzik azt a forrást, de nem tudnak olyan részletet visszahozni, ami a forrásban sosem volt. Válassz alacsonyabb bitrátát, ha a fájlméret fontosabb.
 :::
 
+## Kerülendő formátumok
+
+A letöltések soha nem hoznak a könyvtárba ilyen formátumú fájlt, bármelyik forrásból. Az slskd kihagyja ezeket a választáskor, bármit mond a saját formátumlistája és az **Csak a felsorolt formátumok**, és ha egy forrás mégis ilyet ad (a Deemix, vagy egy fájl, amely már megvolt az slskd-nél), az úgy számít, mintha semmit sem talált volna, és a következő forrás jön. A YouTube- és SoundCloud-letöltések a fenti **Formátum**ra alakulnak, így sosem adnak ilyet. Maga a letöltési formátum nem kerülhető el. A könyvtárban már meglévő fájlokat a Doctor **Átalakítandó formátumok** része alakítja át.
+
+## Letöltött hang ellenőrzése
+
+A **Beállítások → Letöltések és fájlok → Letöltött hang ellenőrzése** (alapból be van kapcsolva) minden YouTube-ról vagy SoundCloudról letöltött dalt egyszer dekódol, közvetlenül a letöltés után és még azelőtt, hogy a fenti **Formátum**ra alakulna, így az ellenőrzés bármilyen formátummal működik. Összeveti a ténylegesen dekódolható hosszt azzal, amit a fájl fejléce állít, és azzal, amit a YouTube (vagy a SoundCloud) a videó hosszának mond. A YouTube időnként sérült streamet ad — leginkább a Premium Opus formátumát (774, ezt választja a yt-dlp, ha a sütijeid egy YouTube Premium-fiókhoz tartoznak): a fejléc 59 percet állít, de csak két és fél perc dekódolható, vagy a dekódolás több ezer hibába fut. Így átalakítva egy ilyen streamből ép kinézetű, de csonka vagy akadozó fájl lenne. Ehelyett törlődik, és ugyanannak a videónak a következő legjobb formátuma töltődik le, legfeljebb még három; közben a letöltési sor *Checking audio* feliratot mutat. Ha minden formátum sérülten érkezik, a letöltés ezt kimondó üzenettel meghiúsul, és semmi sem marad meg.
+
+Egy letöltés akkor számít sérültnek, ha több mint 3 másodperccel vagy 10%-kal (amelyik több) rövidebbre dekódolódik, mint amit a fejléce vagy a videó hossza mond, vagy ha a dekódolás legalább 50 hibát jelez; egy ép letöltés egyet sem. Az ellenőrzés dalonként egy pillanatig tart. Ha az ffmpeg nem tudja elvégezni, a fájl megmarad, és az ok a naplóba kerül. A **Hang cseréje** ugyanezen az ellenőrzésen megy át; az slskd és a Deemix fájljait nem dekódolja. Kapcsold ki a beállítást, ha minden letöltést úgy akarsz megtartani, ahogy érkezik.
+
 ## Kimeneti fájlnév-sablon
 
 Az alapértelmezett fájlnév-sablon:
@@ -82,7 +92,7 @@ Azt szabályozza, hány dal tölt le egyszerre. Válassz egy előbeállítást (
 | **8** | Gyorsabb nagy lejátszási listáknál |
 | **legfeljebb 30** | Nagyon gyors kapcsolatokhoz a legjobb; több CPU-t és sávszélességet használ, és növeli az esélyét, hogy a YouTube korlátozza a kéréseidet. |
 
-A korlát minden kötegelt letöltésre vonatkozik — lejátszási lista-/albumletöltések, a kötegelt sorvégpont és a CSV [könyvtárimportok](library-import.md) —, valamint a **[Meglévő zenei mappák](external-library.md)** szinkronizálási lekérdezéseire (dalszövegek, borítók, műfaj). **Nem** vonatkozik a Lejátszási lista figyelő átfésüléseire, amelyek az új számokat egyesével töltik le. Ennek az értéknek a módosítása a Beállításokban újraindítás nélkül azonnal érvénybe lép; a szerver az `1–30` tartományon kívüli értékeket a tartományba szorítja.
+A korlát minden kötegelt letöltésre vonatkozik — lejátszási lista-/albumletöltések, a kötegelt sorvégpont és a CSV [könyvtárimportok](library-import.md) —, valamint a **[Meglévő zenei mappák](external-library.md)** szinkronizálási lekérdezéseire (dalszövegek, borítók, műfaj). A [Lejátszási lista figyelő](playlist-monitor.md) ellenőrzéseire is vonatkozik: egy figyelés letöltései a többihez hasonlóan szabad helyre várnak, és addig várakozóként látszanak a sorban, így sok figyelés egyszerre hozzáadása, az **Ellenőrzés most** vagy a **Minden hiányzó letöltése** sem indít ennél több letöltést. Ennek az értéknek a módosítása a Beállításokban újraindítás nélkül azonnal érvénybe lép; a szerver az `1–30` tartományon kívüli értékeket a tartományba szorítja.
 
 ## Szünet a letöltések között
 
@@ -127,20 +137,17 @@ Ezt a `cover.jpg` fájlt az albummappa összes száma megosztja. Egy szám törl
 
 ## Borító felbontása
 
-Csak akkor számít, ha a **Borítók letöltése** (fent) be van kapcsolva. Beállítja a célméretet (szélesség és magasság, pixelben), amelyet a Downtify a **YouTube Music** vagy a **Deezer** forrású beágyazott borítóhoz kér. Válassz egy előbeállítást (300, 600, 800, 1000, 1200), vagy húzd a csúszkát **300 és 1200** között bárhová; a jelenlegi érték pixelben mellette látszik. Az alapértelmezett 600.
+Csak akkor számít, ha a **Borítók letöltése** (fent) be van kapcsolva. A **Borító mérete** az a méret, amelyre minden letöltés beágyazott borítója törekszik, pixelben (szélesség és magasság). Válassz egy előbeállítást (600, 1000, 1200, 1400, 2000), vagy írj be bármilyen értéket **300 és 3000** között. Az alapértelmezett 1200.
 
-Hasznos, ha a könyvtáradat olyan médiaszerverbe táplálod, mint a Plex, amely a borítókat nagyobb felbontásban jeleníti meg, mint amit a Downtify alapból beágyaz.
+Ha a dal saját forrásának borítója kisebb — a Spotify legnagyobbja 640 px, a Deezeré 1000 px —, a Downtify egyszerre kéri a Spotifytól, az iTunestól, a YouTube Musictól és a Deezertől ugyanannak a dalnak a borítóját, mindegyiktől ebben a méretben, és a legnagyobbat ágyazza be. Egy borító csak akkor számít, ha az előadó és a cím egyezik a dallal, így más dal borítója sosem kerül bele.
 
-A két forrás eltérően alkalmazza a beállítást, mivel csak az egyiket lehet ténylegesen igény szerint átméretezni:
+A borítókat sosem nagyítja. Az iTunes és a YouTube Music az eredeti képét a kért méretre kicsinyíti, és magát az eredetit küldi, ha az kisebb — a legtöbb kiadás ott 1400 px vagy nagyobb. A Deezer csak négy rögzített méretet kínál (56, 250, 500 és 1000 px); a legkisebb, amely eléri a méretet, lesz használva. Ha egyik forrás sem éri el, a legnagyobb talált borító kerül beágyazásra, és a napló ezt jelzi.
 
-- A **YouTube Music** bélyegképei az URL szerkesztésével átméretezhetők — az élő CDN-en ellenőrizve a magasabb előbeállítások a legtöbb albumborítónál valóban több részletet adnak (nem csak felskálázást), egészen a forráskép saját felbontásáig.
-- A **Deezer** bármely szám, album, előadó vagy lejátszási lista borítójához csak négy fix méretet kínál (56, 250, 500 és 1000 px) — nincs köztes méret, amit kérni lehetne. A Downtify a négy közül a legkisebbet választja, amely még legalább akkora, mint a beállított érték (300 px kérésére az 500 px-eset kapod, mert nincs pontosan 300 px-es méret); 1000 px-nél többet kérve is az 1000 px-es jön, a Deezer legnagyobbja.
+A **Borító minimális mérete** (alapból kikapcsolva) megemeli ezt a célt: a borítónak a két érték közül a nagyobbat kell elérnie, és a minimum alatti **Borító mérete** gombok szürkék.
 
-::: info A Spotify-forrású borítókat ez nem érinti
-A Downtify már a **legnagyobb** borítót beágyazza, amit a Spotify nyilvános embed API-ja a Spotify által feloldott számokhoz/albumokhoz/lejátszási listákhoz kínál — nincs nagyobb méret, amit kérni lehetne. Ez a beállítás csak a YouTube Musicon keresztül feloldott számoknál (szabad szöveges keresés, YouTube URL-ek, és minden Spotify-szám, amelyet a tényleges hanghoz újra a YouTube Musichoz társítottak), illetve a Deezeren át feloldottaknál (beillesztett Deezer-hivatkozás vagy egy szám a [Listák](charts.md) közül) emeli a plafont.
-:::
+A könyvtáradban már meglévő borítók erre a méretre hozásához futtasd a **Könyvtár feljavítása** funkciót a borítók kategóriájával; alapból az 1200 px alatti borítókat javítja.
 
-Ennek az értéknek a módosítása a Beállításokban azonnal érvénybe lép, a jelenleg megnyitott keresőoldalra is — nem kell újra letölteni semmit, ami már a lemezen van.
+Az érték módosítása a Beállításokban azonnal érvényes — nem kell újra letölteni semmit, ami már a lemezen van.
 
 ## Meglévő fájlok felülírása
 
@@ -224,3 +231,6 @@ A Downtify a következő címkéket ágyazza be minden letöltött fájlba, form
 | Év | Spotify embed (számszintű lekérés) |
 | Albumborító | Spotify embed (számszintű borító) a Spotify által feloldott számoknál; egyébként YouTube Music bélyegkép vagy Deezer-borító. Opcionális — lásd: [Borítók letöltése](#download-cover-art) és [Borító felbontása](#cover-art-resolution) |
 | Dalszöveg | lrclib (ha engedélyezett) |
+| ISRC | Deezer, csak ha biztos. Opcionális — **ISRC-kódok írása** (lásd lent) |
+
+Az **ISRC** az a kód, amelyet egy kiadó egy felvételnek ad, például `USCM51600061`. Ha a **Beállítások → Címkék és dalszövegek → ISRC-kódok írása** be van kapcsolva (alapértelmezés), minden új letöltést kikeres a Deezeren: egy Deezer-letöltés a saját számának kódját kapja; minden mást előadó, cím és hossz alapján keres, és a kódot csak akkor írja be, ha minden találat egyezik. Az a dal, amelyet a Deezer nem tud biztosan azonosítani, inkább kód nélkül marad, mint hogy rosszat kapjon. Az Előadófigyelés és a duplikátumellenőrzés először e kód alapján hasonlít össze, így ugyanaz a felvétel akkor is felismerhető, ha két katalógus másképp nevezi. A könyvtáradban már meglévő fájlok nem változnak, a Navidrome pedig nem az ISRC alapján azonosítja a dalokat, így a beírása ott semmit sem változtat.

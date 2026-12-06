@@ -18,7 +18,7 @@ from typing import Iterable, Optional
 
 from loguru import logger
 
-from .library_catalog import IMAGE_EXTENSIONS
+from downtify.library.catalog import IMAGE_EXTENSIONS
 
 #: Stems media servers look for, in the order they prefer them. Matching
 #: is case-insensitive and extension-agnostic (``Cover.JPG`` counts).
@@ -72,7 +72,7 @@ def iter_audio_files(folder: Path) -> Iterable[Path]:
         entries = sorted(folder.iterdir())
     except OSError:
         return ()
-    from .library_catalog import AUDIO_EXTENSIONS  # noqa: PLC0415  (cycle)
+    from downtify.library.catalog import AUDIO_EXTENSIONS  # noqa: PLC0415
 
     found: list[Path] = []
     for path in entries:

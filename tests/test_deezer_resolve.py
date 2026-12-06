@@ -1,7 +1,7 @@
 """Tests for resolving a pasted Deezer track/album/playlist/artist link
 into downloadable song rows or release summaries (no network) - the
-Deezer counterpart to downtify.spotify's/downtify.providers' URL
-resolvers, wired into downtify.api's _deezer_details et al."""
+Deezer counterpart to downtify.metadata.spotify's/downtify.providers' URL
+resolvers, wired into downtify.web.routes.search's _deezer_details et al."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from downtify.deezer import (
+from downtify.metadata.deezer import (
+    album_credits_from_id,
     album_from_id,
     artist_page_from_id,
     artist_top_songs_from_id,
@@ -95,7 +96,7 @@ _TRACK_PAYLOAD = {
 
 def test_track_from_id_maps_full_track():
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         return_value=_mock_response(_TRACK_PAYLOAD),
     ):
         song = track_from_id('111')
@@ -119,14 +120,17 @@ def test_track_from_id_maps_full_track():
 def test_track_from_id_raises_on_missing_track():
     payload = {'error': {'type': 'DataException', 'message': 'no data'}}
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         with pytest.raises(ValueError, match='Deezer refused'):
             track_from_id('does-not-exist')
 
 
 def test_track_from_id_raises_on_request_failure():
-    with patch('downtify.deezer.httpx.get', side_effect=Exception('boom')):
+    with patch(
+        'downtify.metadata.deezer.httpx.get', side_effect=Exception('boom')
+    ):
         with pytest.raises(ValueError, match='Could not reach Deezer'):
             track_from_id('111')
 
@@ -157,7 +161,8 @@ def test_playlist_page_returns_official_image_with_no_extra_request():
         'tracks': {'data': [_album_track_row(1, 'First')]},
     }
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ) as get:
         name, cover, songs = playlist_page_from_id('123')
     assert name == 'Acoustic collection'
@@ -172,7 +177,8 @@ def test_playlist_page_without_image_does_not_claim_an_album_cover():
         'tracks': {'data': [_album_track_row(1, 'First')]},
     }
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         assert not playlist_page_from_id('123')[1]
 
@@ -189,7 +195,8 @@ def test_album_from_id_numbers_tracks_in_order():
         },
     }
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         songs = album_from_id('999')
     assert [s['name'] for s in songs] == ['First', 'Second']
@@ -198,6 +205,30 @@ def test_album_from_id_numbers_tracks_in_order():
     # The album's own release date fills in every track's, since the
     # per-track rows embedded here don't carry one.
     assert all(s['year'] == '2023' for s in songs)
+
+
+def test_album_credits_from_id_names_the_main_artists():
+    payload = {
+        'title': '$ome $exy $ongs 4 U',
+        'release_date': '2025-02-14',
+        'artist': {'id': 1, 'name': 'PARTYNEXTDOOR'},
+        'contributors': [
+            {'name': 'PARTYNEXTDOOR', 'role': 'Main'},
+            {'name': 'Drake', 'role': 'Main'},
+            {'name': 'A Producer', 'role': 'Featured'},
+        ],
+        'tracks': {'data': [_album_track_row(1, 'CN TOWER', 'PARTYNEXTDOOR')]},
+    }
+    with patch(
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
+    ) as get:
+        owner, main, songs = album_credits_from_id('999')
+    assert owner == 'PARTYNEXTDOOR'
+    assert main == ['PARTYNEXTDOOR', 'Drake']
+    assert [s['name'] for s in songs] == ['CN TOWER']
+    assert songs[0]['album_artist'] == 'PARTYNEXTDOOR'
+    assert get.call_count == 1
 
 
 def test_album_from_id_follows_pagination():
@@ -211,7 +242,7 @@ def test_album_from_id_follows_pagination():
     }
     second_page = {'data': [_album_track_row(2, 'Track 2')]}
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         side_effect=_sequenced_responses(first, second_page),
     ):
         songs = album_from_id('999')
@@ -227,7 +258,8 @@ def test_album_from_id_skips_rows_without_artist():
         'tracks': {'data': [{'id': 1, 'title': 'No Artist'}]},
     }
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         assert album_from_id('999') == []
 
@@ -264,7 +296,8 @@ def test_playlist_info_and_tracks_does_not_number_tracks():
         },
     }
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         name, songs = playlist_info_and_tracks('555')
     assert name == 'My Playlist'
@@ -285,7 +318,7 @@ def test_playlist_info_and_tracks_follows_pagination():
     }
     second_page = {'data': [_playlist_track_row(2, 'Track 2')]}
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         side_effect=_sequenced_responses(first, second_page),
     ):
         name, songs = playlist_info_and_tracks('555')
@@ -300,7 +333,8 @@ def test_playlist_cover_url_from_id_uses_picture_fields():
         'picture_big': 'https://example.com/playlist-big.jpg',
     }
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         assert (
             playlist_cover_url_from_id('555')
@@ -337,7 +371,7 @@ def test_artist_page_from_id_fills_in_the_artist_name():
         ]
     }
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         side_effect=_sequenced_responses(artist_payload, albums_payload),
     ):
         name, cover, releases = artist_page_from_id('42')
@@ -350,6 +384,7 @@ def test_artist_page_from_id_fills_in_the_artist_name():
             'artist': 'The Artist',
             'cover_url': 'https://example.com/album1-xl.jpg',
             'year': '2022',
+            'release_date': '2022-06-01',
             'explicit': False,
             'url': 'https://www.deezer.com/album/1',
             'source': 'deezer',
@@ -361,6 +396,7 @@ def test_artist_page_from_id_fills_in_the_artist_name():
             'artist': 'The Artist',
             'cover_url': 'https://example.com/album2-xl.jpg',
             'year': '2021',
+            'release_date': '2021-01-01',
             'explicit': False,
             'url': 'https://www.deezer.com/album/2',
             'source': 'deezer',
@@ -377,7 +413,7 @@ def test_artist_page_from_id_follows_album_pagination():
     }
     second_page = {'data': [{'id': 2, 'title': 'A2', 'link': 'https://x/2'}]}
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         side_effect=_sequenced_responses(artist_payload, first, second_page),
     ):
         _name, _cover, releases = artist_page_from_id('7')
@@ -399,7 +435,7 @@ def test_artist_top_songs_from_id_maps_ranked_tracks():
         ]
     }
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         side_effect=_sequenced_responses(artist_payload, top_payload),
     ):
         name, cover, songs = artist_top_songs_from_id('42')
@@ -428,7 +464,8 @@ def _album_payload(artist):
 def test_album_from_id_tags_every_track_with_the_album_artist():
     payload = _album_payload({'id': 77, 'name': 'Main Artist'})
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         songs = album_from_id('999')
     assert [s['album_artist'] for s in songs] == ['Main Artist'] * 2
@@ -439,7 +476,8 @@ def test_album_from_id_spots_various_artists_by_id_not_name():
     # Deezer localizes the name for a Brazilian client.
     payload = _album_payload({'id': 5080, 'name': 'Vários intérpretes'})
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         songs = album_from_id('999')
     assert all(s['album_artist'] == 'Various Artists' for s in songs)
@@ -450,7 +488,7 @@ def test_track_from_id_looks_up_its_album_artist():
     track = {**_TRACK_PAYLOAD, 'album': {**_TRACK_PAYLOAD['album'], 'id': 5}}
     album = {'id': 5, 'artist': {'id': 5080, 'name': 'Vários intérpretes'}}
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         side_effect=_sequenced_responses(track, album),
     ):
         song = track_from_id('111')
@@ -462,7 +500,7 @@ def test_track_from_id_looks_up_its_album_artist():
 def test_track_from_id_survives_a_failed_album_lookup():
     track = {**_TRACK_PAYLOAD, 'album': {**_TRACK_PAYLOAD['album'], 'id': 5}}
     responses = [_mock_response(track), Exception('album down')]
-    with patch('downtify.deezer.httpx.get', side_effect=responses):
+    with patch('downtify.metadata.deezer.httpx.get', side_effect=responses):
         song = track_from_id('111')
     assert song['name'] == 'Track Title'
     assert 'album_artist' not in song
@@ -474,7 +512,8 @@ def test_track_from_id_survives_a_failed_album_lookup():
 def test_album_rows_are_flagged_for_their_guest_artists():
     payload = _album_payload({'id': 77, 'name': 'Main Artist'})
     with patch(
-        'downtify.deezer.httpx.get', return_value=_mock_response(payload)
+        'downtify.metadata.deezer.httpx.get',
+        return_value=_mock_response(payload),
     ):
         songs = album_from_id('999')
     assert all(s['artists_unverified'] is True for s in songs)
@@ -482,7 +521,7 @@ def test_album_rows_are_flagged_for_their_guest_artists():
 
 def test_a_full_track_is_not_flagged():
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         return_value=_mock_response(_TRACK_PAYLOAD),
     ):
         song = track_from_id('111')
@@ -497,7 +536,7 @@ def test_enrich_reads_every_artist_from_the_track():
         'artists_unverified': True,
     }
     with patch(
-        'downtify.deezer.httpx.get',
+        'downtify.metadata.deezer.httpx.get',
         return_value=_mock_response(_TRACK_PAYLOAD),
     ) as get:
         out = enrich_track_from_deezer_if_sparse(song)
@@ -513,7 +552,9 @@ def test_enrich_keeps_the_row_when_deezer_fails():
         'artists': ['Main Artist'],
         'artists_unverified': True,
     }
-    with patch('downtify.deezer.httpx.get', side_effect=Exception('down')):
+    with patch(
+        'downtify.metadata.deezer.httpx.get', side_effect=Exception('down')
+    ):
         assert enrich_track_from_deezer_if_sparse(song) == song
 
 
@@ -530,6 +571,6 @@ def test_enrich_keeps_the_row_when_deezer_fails():
     ],
 )
 def test_enrich_leaves_other_songs_alone(song):
-    with patch('downtify.deezer.httpx.get') as get:
+    with patch('downtify.metadata.deezer.httpx.get') as get:
         assert enrich_track_from_deezer_if_sparse(song) is song
     get.assert_not_called()

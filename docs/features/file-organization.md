@@ -43,7 +43,7 @@ A song often credits several artists. Downtify keeps all of them in the file's *
 - The album artist is the artist the source (Spotify, YouTube Music or Deezer) credits for the **album**, the same for every track on it, and it's written to the **Album artist** tag. When the source doesn't say, it's the track's first artist.
 - A duo or group is one artist. YouTube Music credits some acts as their members, one per entry (`Henrique & Juliano` comes back as `Henrique` and `Juliano`, on the album and on each track - sometimes in the other order, `Mateus` and `Jorge` for `Jorge & Mateus`). Each credited name links to a YouTube Music channel; when one member's link leads to a channel named after the whole act, made of the names credited next to it, Downtify joins those names back into the act's name: the folder, **Album artist**, **Artist** and **ARTISTS** tags all say `Henrique & Juliano`. A real collaboration (each artist under their own channel) keeps every artist. When YouTube Music links no member to the act's channel, the names stay split; the Library still gives no page to a name that is only ever credited next to someone else (see [Library catalog](library-catalog.md#library-page)).
 - A guest never changes it. *The Girl Is Mine*, with a guest on Michael Jackson's *Thriller*, stays in `Michael Jackson/Thriller/`, and *Lady Marmalade* the single (Christina Aguilera, Lil' Kim, Mýa, P!nk) goes to `Christina Aguilera/`.
-- Only an album the source itself credits to **Various Artists** (a soundtrack, a "Now That's What I Call…") is a compilation — unless you [mark it yourself](#marking-an-album-as-various-artists). A single YouTube Music song never is: YouTube Music files the same audio under several releases and may show any of them as its album, often a compilation, so only a whole YouTube Music album download counts. Its tracks get "Various Artists" as their album artist plus the compilation flag (`TCMP` in MP3, `COMPILATION` in FLAC/Ogg/Opus, `cpil` in M4A). That keeps the album whole in Navidrome and other media servers, which group albums by these tags rather than by folder. On disk, though, **Organize by artist** never makes a `Various Artists` folder: each track goes to its own first artist's folder.
+- Only an album the source itself credits to **Various Artists** (a soundtrack, a "Now That's What I Call…") is a compilation — unless you [mark it yourself](#marking-an-album-as-various-artists). A single YouTube Music song never is: YouTube Music files the same audio under several releases and may show any of them as its album, often a compilation, so only a whole YouTube Music album download counts. Its tracks get "Various Artists" as their album artist plus the compilation flag (`TCMP` in MP3, `COMPILATION` in FLAC/Ogg/Opus, `cpil` in M4A). That keeps the album whole in Navidrome and other media servers, which group albums by these tags rather than by folder. On disk, though, **Organize by artist** never makes a `Various Artists` folder: each track goes to its own first artist's folder (a playlist you download as an album, below, is the one exception).
 - Older Downtify versions tagged any song with several artists **Various Artists**, without the compilation flag. The Library keeps listing such a song in its first artist's album, as before; **Mark as Various Artists** makes the album a real compilation.
 
 ```
@@ -71,9 +71,38 @@ A source can credit a release to one artist when it belongs to several equally �
 
 Only admins see the button. Media servers pick the change up on their next library scan.
 
+### Downloading a playlist as an album
+
+To keep a playlist together as one album instead (handy for Plex and other servers that ignore M3U playlists), open its link and use **Download as an album**. Every song of the playlist is downloaded and tagged as one album:
+
+- **Album** is the playlist's name and **Album artist** is "Various Artists", with the compilation flag, so media servers show a single album. Each song keeps its own artist, title and year.
+- Tracks are numbered in playlist order, and the playlist's picture becomes the album cover.
+- On disk the album gets one folder: `Various Artists/<playlist>/` with **Organize by artist** and **Organize by album** on (`Various Artists/` with only the first), `<playlist>/` otherwise.
+- A song the library already has on another album is downloaded again into this one, so the album is complete. With **Download again if the file exists** off, only a song already in the album's folder is skipped.
+
 ## M3U and artist folders
 
 When *Organize by artist* is on and you download a Spotify playlist with M3U generation also enabled, the M3U is placed in `<downloads>/Playlists/<playlist-name>.m3u` rather than inside the playlist subfolder. This is because the tracks are now spread across multiple artist folders. The relative paths inside the M3U still resolve correctly regardless of where you mount the library.
+
+## Folder and file names that differ only in case
+
+Sources don't always spell an artist, an album or a title the same way: one release is by `Linkin Park`, the next by `LINKIN PARK`, and a title comes as `(Feat. X)` one time and `(feat. X)` the next. On a case-sensitive disk (the usual Linux server) that would make a second folder for the same artist, or a second file for the same song. With **Settings → Downloads & files → Reuse folders and files that differ only in case** on (the default), a new download goes into the folder that already exists instead:
+
+```
+downloads/
+└── Linkin Park/
+    └── Meteora/
+        ├── Linkin Park - Numb.mp3
+        └── LINKIN PARK - Faint.mp3      ← album credited to "LINKIN PARK"
+```
+
+- It covers every folder Downtify names after the song: the artist and album folders, and the folders a **File name** template adds with `/`. A per-playlist folder keeps its playlist's name.
+- A file whose name differs only in case is the song's file: the song isn't saved a second time next to it, and with **Download again if the file exists** on it is replaced under its existing name. New file names and the tags keep the source's spelling (the **Album artist** tag above still says `LINKIN PARK`); Navidrome and other media servers group by the tags.
+- Where several folders already differ only in case (made before this setting), the one that already holds the album's folder is used; if that doesn't decide it, the one spelled like the song, else the first in sorted order, so the choice is the same every time. Folders and files already on disk are never merged or renamed.
+- The check for a song already in the library (**Download again if the file exists** off), the check for audio [replaced by hand](replace-audio.md#downloads-leave-a-replaced-file-alone), and M3U playlists look at the same folder and file a download goes to.
+- macOS and Windows disks already treat such names as one; there the setting only makes the stored path use the real spelling on disk.
+
+Turn it off to get a folder and a file per spelling, as before.
 
 ## Changing the setting
 

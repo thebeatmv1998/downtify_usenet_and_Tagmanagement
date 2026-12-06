@@ -28,7 +28,7 @@ Downtify lässt eine Hintergrundaufgabe laufen, die alle 60 Sekunden ausgeführt
 3. Lädt neue Titel mit derselben Pipeline wie ein manueller Download herunter
 4. Aktualisiert die M3U-Datei der Playlist (wenn die M3U-Erzeugung aktiviert ist)
 
-Die erste Prüfung, die startet, sobald du die Beobachtung hinzufügst, lädt alles herunter, was schon in der Playlist ist; spätere Prüfungen laden nur herunter, was seitdem hinzukam. „Schon heruntergeladen“ wird in einer kleinen SQLite-Datenbank (`downtify_monitor.db` unter `/data`) festgehalten, nicht durch Prüfen des Download-Ordners — das Verschieben einer heruntergeladenen Datei an eine andere Stelle auf der Festplatte (in deine eigene Bibliotheksstruktur, auf ein anderes Laufwerk, wohin auch immer) lässt Downtify also **nicht** glauben, sie fehle, und lädt sie bei der nächsten Prüfung nicht erneut herunter.
+Die erste Prüfung, die startet, sobald du die Beobachtung hinzufügst, lädt alles herunter, was schon in der Playlist ist; spätere Prüfungen laden nur herunter, was seitdem hinzukam. „Schon heruntergeladen“ wird in einer kleinen SQLite-Datenbank (`downtify_monitor.db` unter `/data`; mit PostgreSQL in der PostgreSQL-Datenbank) festgehalten, nicht durch Prüfen des Download-Ordners — das Verschieben einer heruntergeladenen Datei an eine andere Stelle auf der Festplatte (in deine eigene Bibliotheksstruktur, auf ein anderes Laufwerk, wohin auch immer) lässt Downtify also **nicht** glauben, sie fehle, und lädt sie bei der nächsten Prüfung nicht erneut herunter.
 
 Ein separater Durchlauf läuft jede Stunde und prüft, ob die Datei jedes heruntergeladenen Titels noch da ist. Wirklich gelöschte Dateien (im Gegensatz zu verschobenen) werden dann vergessen, sodass der Titel wieder zum Download infrage kommt — bei der nächsten Prüfung der Beobachtung nach diesem stündlichen Durchlauf, nicht sofort.
 
@@ -51,6 +51,22 @@ Du kannst auch von der Seite einer Playlist aus mit dem Beobachten beginnen: Fü
 ## Deezer-Playlists
 
 Öffentliche Deezer-Playlists werden wie alle anderen beobachtet: Füge den Link im Tab **Playlists** ein, nutze **Auf neue Titel achten** auf der Seite der Playlist, oder wähle **Auf neue Titel achten** im Menü **⋯** einer Playlist-Karte in den [Charts](charts.md). Ein Deezer-Konto ist nicht nötig, und jeder Titel wird abgerufen, egal wie lang die Playlist ist. Die Titel werden wie bei jedem anderen Deezer-Link über deine [Audioquellen](download-settings.md) heruntergeladen, und die Playlist bekommt ihre M3U-Datei, ihr Cover und ihren Eintrag in der Bibliothek wie eine Spotify-Playlist — auch mit ausgeschalteten M3U-Dateien merkt sich die Bibliothek, welche Titel dazugehören. Nur öffentliche Playlists können beobachtet werden, und ein Deezer-**Künstler**-Link lässt sich herunterladen, aber nicht beobachten.
+
+## Spotify-Mixe, die für dich gemacht sind
+
+Daily Mixes, Dein Mix der Woche, Release Radar, die Stimmungs-, Genre-, Jahrzehnt- und Künstler-Mixe, die Radios und On Repeat stellt Spotify für eine einzelne Person zusammen. Ihr Link öffnet die Version dieser Person nur, solange sie bei Spotify angemeldet ist. Downtify liest Spotify ohne Konto (es fragt nie nach deinem Spotify-Login) und bekommt für diese Links daher die Version, die Spotify nicht angemeldeten Personen zeigt – oft mit völlig anderen Songs. Wer so einen Mix überwacht, lädt diese Songs herunter, nicht die eigenen.
+
+Downtify erkennt diese Playlists an ihrer ID und:
+
+- fragt nach, bevor eine überwacht wird (**Trotzdem überwachen** fährt mit der abgemeldeten Version fort);
+- zeigt auf der Seite des Links einen Hinweis über den Songs;
+- kennzeichnet eine Überwachung davon mit dem Abzeichen **Persönlicher Mix** neben **Spotify** auf der Monitor-Seite und auf der Seite der Überwachung.
+
+Um deine Version zu behalten, kopiere die Songs in eine eigene Playlist auf Spotify (alle auswählen, **Zur Playlist hinzufügen**) und überwache diese: Eine selbst erstellte Playlist ist für alle gleich. Redaktionelle Playlists wie Today's Top Hits oder „This Is …“ sind ebenfalls für alle gleich und werden nicht markiert.
+
+Oder lass den [Spotify-Begleiter](spotify-companion.md) deine eigene Version lesen: eine optionale Browser-Erweiterung, die dort läuft, wo du bei Spotify angemeldet bist, sodass deine Spotify-Anmeldung nie bei Downtify landet.
+
+Wurde ein Mix bereits überwacht, listet seine Seite **Aktivität und Titel** (siehe [unten](#activity-and-storage-per-watch)) die Songs auf, die er hinzugefügt hat, damit du die unpassenden findest und löschst.
 
 ## YouTube-Music-Playlists
 
@@ -144,11 +160,12 @@ Sobald der Server die Beobachtung hinzugefügt hat, wird die Schaltfläche zu ei
 | Alle 6 Stunden | 360 | |
 | Alle 12 Stunden | 720 | |
 | Jeden Tag | 1 440 | Sich langsam ändernde Playlists |
+| Alle 3 Tage | 4 320 | |
 | Jede Woche | 10 080 | Wöchentlich aktualisierte Playlists |
 | Alle 2 Wochen | 20 160 | |
 | Jeden Monat | 43 200 | Archiv oder selten aktualisierte Playlists |
 
-Du kannst das Intervall einer bestehenden Playlist jederzeit auf der Überwachungskarte ändern, ohne sie zu entfernen und neu hinzuzufügen.
+Du kannst das Intervall einer bestehenden Playlist jederzeit auf der Überwachungskarte ändern, ohne sie zu entfernen und neu hinzuzufügen. Oder für viele Überwachungen auf einmal: siehe [Viele Überwachungen auf einmal ändern](#changing-many-watches-at-once).
 
 ## Überwachte Playlists verwalten
 
@@ -171,6 +188,17 @@ In jeder Zeile:
 
 **Aktivität** und **Speicher** sind Spalten wie die anderen: Unter **Spalten** blendest du sie aus oder änderst ihre Breite.
 
+### Viele Überwachungen auf einmal ändern
+
+Klicke über der Liste auf **Auswählen**, dann erhält jede Zeile ein Kästchen. Hake die Überwachungen an (mit **Umschalt**-Klick alle zwischen zwei Klicks) oder nutze **Alle angezeigten auswählen**, das die Suche und den Filter **Alle / Pausiert** berücksichtigt. Die Leiste über der Liste wendet dann eine Änderung auf alle angehakten an:
+
+- **Prüfintervall ändern auf…** — dasselbe Intervall für alle
+- **Pause** / **Fortsetzen**
+- **Jetzt prüfen** — die aktiven sofort prüfen
+- **Nicht mehr überwachen** — nach einer Bestätigung; heruntergeladene Dateien bleiben
+
+Das funktioniert auf den Tabs **Playlists** und **Künstler** gleich. Angehakte bleiben angehakt, wenn du die Suche änderst. **Fertig** (oder **Esc**) beendet die Auswahl; ein Tab-Wechsel leert sie.
+
 ### Eine Beobachtung bearbeiten
 
 Klicke auf den Namen einer Beobachtung oder ihre Schaltfläche **Bearbeiten**. Der Dialog zeigt den vollständigen Link, dem gefolgt wird, mit **Link kopieren** und **Original öffnen**, dazu wann die Beobachtung hinzugefügt wurde, wann sie zuletzt geprüft wurde und wie viele Titel oder Veröffentlichungen sie hat. Du kannst ändern:
@@ -182,6 +210,18 @@ Klicke auf den Namen einer Beobachtung oder ihre Schaltfläche **Bearbeiten**. D
 - **Prüfen alle** und **Aktiv**.
 
 Das ist praktisch für „lebende“ Playlists, die ersetzt werden: Öffne die Beobachtung, um zu prüfen, welcher Playlist sie wirklich folgt, und füge die neue ein, falls sie sich geändert hat.
+
+## Beobachtungen, die nicht gelesen werden können
+
+Jede Prüfung beginnt damit, die Titel der Playlist (oder die Veröffentlichungen des Künstlers) zu lesen. Scheitert das — die Playlist wurde gelöscht oder privat gestellt, der Dienst hat sich geändert oder nicht geantwortet —, bekommt die Beobachtung keine neuen Titel, und das stand bisher nur im Log.
+
+Jetzt, nach drei gescheiterten Prüfungen in Folge:
+
+- zeigt die Beobachtung auf der Monitor-Seite ein rotes Abzeichen **Nicht lesbar** (mit der Maus darüber siehst du Grund, seit wann und den Fehler), und ihre Seite sagt, warum;
+- listet der Filter **Nicht lesbar** neben **Alle** nur diese Beobachtungen;
+- meldet die [Benachrichtigung](notifications.md) zu **Beobachtungen** es einmal.
+
+Der Grund ist eine bestmögliche Vermutung aus dem Fehler: _nicht gefunden — gelöscht oder privat gestellt?_, _der Dienst hat nicht geantwortet_ oder _Spotify hat seinen Player geändert_. Die erste Prüfung, die sie wieder lesen kann, entfernt das Abzeichen, mit einer Nachricht „geht wieder“, falls die Warnung verschickt wurde. Die Zähler liegen in `<data>/watch_reads.json` und überstehen so einen Neustart; wird eine Beobachtung gelöscht, wird ihr Zähler vergessen.
 
 ## Sortierung
 
@@ -221,6 +261,19 @@ Manuelle Playlist-/Album-Downloads und CSV-Importe verhalten sich genauso. Siehe
 
 Ist [Playlist-Cover speichern](playlist-cover-art.md) an, wird das Cover einmal pro Durchlauf geholt, der Titel herunterzuladen hat — vor dem ersten davon, damit der Ordner wie die Playlist aussieht, während er sich füllt. Ein Durchlauf, der nichts Neues findet, holt es nicht erneut.
 
+## Wenn eine Playlist bei ihrem Dienst umbenannt wird
+
+Benenne eine beobachtete Playlist bei Spotify, YouTube Music oder Deezer um, und die nächste Prüfung benennt sie auch in Downtify um. Der Name kommt mit den Titeln, das kostet also keine zusätzliche Anfrage.
+
+- Die Beobachtung, die Playlist in der Bibliothek und ihre M3U bekommen den neuen Namen. Das Cover wandert mit der M3U, und ausgeblendete Titel, Freigaben und Favoriten bleiben erhalten.
+- **Audiodateien bleiben, wo sie sind.** Bereits heruntergeladene Titel bleiben im Ordner des alten Namens, und die neue M3U verweist dort auf sie, sodass nichts erneut heruntergeladen wird. Neue Titel landen im Ordner des neuen Namens.
+- **Navidrome zieht mit.** Downtifys eigene Navidrome-Playlist behält ihre ID und bekommt den neuen Namen, sodass Player, die sie angeheftet haben, sie weiterhin haben. Ist der M3U-Import aktiv, wird Navidromes Import der alten M3U entfernt und die umbenannte M3U beim folgenden Scan importiert.
+
+Der alte Name bleibt in zwei Fällen, und das Log sagt, warum:
+
+- Du hast der Playlist mit **Umbenennen** in der Bibliothek einen eigenen Namen gegeben. Dieser Name gehört dir, und der neue Name der Quelle überschreibt ihn nicht.
+- Eine andere Playlist hat den neuen Namen bereits. Die beiden werden nie zusammengeführt.
+
 ## Was mit Songs passiert, die eine Playlist verlassen
 
 Live-Playlists (Spotifys *Top 50*, *Discover Weekly*, redaktionelle Charts) ändern sich jede Woche. Downtify behandelt eine Beobachtung als **Quelle neuer Musik**, nie als etwas, das bestimmt, was du behältst:
@@ -248,7 +301,7 @@ Verschwindet eine Datei tatsächlich — du hast sie aus dem Download-Ordner gen
 
 ## Speicherung
 
-Der Zustand der Überwachung wird in einer SQLite-Datenbank unter `/data/downtify_monitor.db` gespeichert. Die Datenbank hält fest:
+Der Zustand der Überwachung wird in einer SQLite-Datenbank unter `/data/downtify_monitor.db` gespeichert, dem Standard-Backend. Mit PostgreSQL ([Datenbank](../database.md)) werden dieselben Einträge in der PostgreSQL-Datenbank gehalten. Die Datenbank hält fest:
 
 - Jede Beobachtung (Art, Spotify- oder YouTube-Music-Playlist-ID oder YouTube-Music-Kanal-ID, Name, URL, Intervall, aktiviert, Zeitpunkt der letzten Prüfung). Ob eine Beobachtung Spotify oder YouTube Music ist, wird aus ihrer gespeicherten URL gelesen, sodass keine zusätzliche Spalte nötig ist.
 - Jeden erfolgreich heruntergeladenen Titel pro Beobachtung, einschließlich des Dateinamens auf der Festplatte
@@ -283,6 +336,28 @@ Die Seite einer Beobachtung zeigt außerdem:
 - **In der Bibliothek öffnen** (die Seite der Playlist, oder die des Künstlers bei einer Künstlerbeobachtung), **Original öffnen** und **Jetzt prüfen**
 
 Die Id der Beobachtung (`#12`) steht neben ihrem Namen, damit sich zwei Beobachtungen desselben Links — etwa zwei Konten, die derselben Playlist folgen — unterscheiden lassen.
+
+### Die Veröffentlichungen eines Künstlers
+
+Die Seite einer Künstlerbeobachtung listet auch den ganzen Katalog des Künstlers, Stand der letzten Prüfung: jede Veröffentlichung, die YouTube Music, Deezer und MusicBrainz listen (dasselbe Album aus zwei Quellen erscheint einmal), unter Alben, Mixtapes, EPs, Singles sowie Live-, Compilation- und Remix-Veröffentlichungen. Jede zeigt, was die Bibliothek davon hat: **Vollständig** mit ihrer Titelzahl, **Teilweise**, **Herunterzuladen**, **Vor der Beobachtung erschienen** (eine Beobachtung mit **Nur neue Veröffentlichungen** hat sie übersprungen), **Nicht beobachtet** (ein Typ oder eine Art, die die Beobachtung nicht herunterlädt) oder **Aus**. Gastauftritte und Bootlegs haben einen eigenen Filter und werden nie heruntergeladen.
+
+**Prüfen, was ich habe** liest die Titelliste jeder Veröffentlichung und vergleicht sie mit der ganzen Bibliothek, so wie die Künstlerbeobachtung Songs abgleicht (derselbe Künstler und Titel, dieselbe Länge), egal wer sie heruntergeladen hat. So erscheint ein Album, das du schon vor der Beobachtung hattest, als **Vollständig**, und der Pfeil neben einer Veröffentlichung listet ihre Titel, jeweils als in deiner Bibliothek oder fehlend markiert. Es wird nichts heruntergeladen. Die Prüfung läuft im Hintergrund und ist bei großen Künstlern langsam, da MusicBrainz eine Anfrage pro Sekunde erlaubt. Titellisten werden gespeichert, sodass eine spätere Prüfung nur noch ungelesene Veröffentlichungen liest; eine normale Prüfung speichert auch die Titellisten der Veröffentlichungen, die sie herunterlädt.
+
+**Fehlendes herunterladen** lädt danach die Songs, die du nicht hast, aus jeder Veröffentlichung, die die Beobachtung herunterlädt (eingeschaltet oder von einem beobachteten Typ und einer beobachteten Art), auch aus schon bearbeiteten, als Prüfung, die du in der **Warteschlange** verfolgst. Vorher fragt es, mit der Zahl der Songs. Songs, die schon in deiner Bibliothek sind, werden verknüpft, nicht erneut heruntergeladen, und Veröffentlichungen, die die Beobachtung nicht herunterlädt, bleiben unberührt: Schalte eine zuerst ein, um sie einzubeziehen.
+
+Der Schalter neben einer Veröffentlichung hat Vorrang vor der Beobachtung, wie Lidarrs Überwachung pro Album. Ein lädt sie herunter, auch wenn ihr Typ nicht beobachtet wird oder sie vor Beginn der Beobachtung erschien, und eine Prüfung startet sofort. Aus lädt sie nicht mehr herunter. Songs, die schon in der Bibliothek sind, bleiben in beiden Fällen. **Von MusicBrainz auch herunterladen** wählt, nur für diesen Künstler, welche Arten von Veröffentlichungen, die nur MusicBrainz unterscheidet, heruntergeladen werden: standardmäßig Mixtapes und Soundtracks; Live-Alben, Compilations, Remixe, DJ-Mixe und Demos, wenn eingeschaltet.
+
+### Gesucht
+
+Der Tab **Gesucht** der Monitor-Seite, neben **Playlists** und **Künstler**, ist eine einzige Liste von allem, was deine Künstlerbeobachtungen herunterladen sollen und die Bibliothek noch nicht vollständig hat. Für jede deiner Künstlerbeobachtungen (ein Admin sieht die aller) listet er jede Veröffentlichung, die die Beobachtung herunterlädt (eingeschaltet oder von einem beobachteten Typ und einer beobachteten Art) und die **Teilweise** oder **Herunterzuladen** ist, mit der Zahl der Songs, die die Bibliothek davon hat („habe von gesamt“). Pausierte Beobachtungen bleiben außen vor, ebenso eine Veröffentlichung, deren Schalter du ausschaltest. Die Veröffentlichungen sind nach Künstler gruppiert, jede Gruppe mit einem Link zur Seite der Beobachtung und dem **Fehlendes herunterladen** dieses Künstlers. Oben zählt eine Zusammenfassung die fehlenden Songs und ihre Veröffentlichungen sowie die Veröffentlichungen, die noch nicht geprüft sind. Ein Suchfeld und ein Typfilter schränken die Liste ein.
+
+Eine Veröffentlichung mit dem Zeichen **Noch nicht geprüft** hat eine Titelliste, die noch nicht gelesen wurde (durch **Prüfen, was ich habe**, siehe [Die Veröffentlichungen eines Künstlers](#an-artists-releases)), ihre Größe ist also unbekannt: Auch wenn der Katalog eine Titelzahl nennt, kann sie längst in deiner Bibliothek sein. Sie trägt statt einer Zahl das Zeichen, zählt nicht zu den fehlenden Songs, und ihr Künstler steht in einer Zeile **Noch nicht geprüft** über der Liste (die ersten Namen, dann „und 85 weitere“). Das **Fehlendes herunterladen** eines Künstlers ist verfügbar, sobald er bekannte fehlende Songs oder noch nicht geprüfte Veröffentlichungen hat.
+
+**Alle Künstler prüfen** führt **Prüfen, was ich habe** für jeden dieser Künstler aus, einen Künstler nach dem anderen, im Hintergrund. Bei großen Künstlern ist es langsam, da MusicBrainz eine Anfrage pro Sekunde erlaubt. **Stopp** beendet das Lesen des aktuellen Künstlers bei seiner nächsten Veröffentlichung: Was gelesen wurde, bleibt erhalten, und ein späteres **Alle Künstler prüfen** macht dort weiter.
+
+**Alle fehlenden herunterladen** fragt zuerst, mit der Zahl der Songs (und, wenn Veröffentlichungen noch nicht geprüft sind, mit dem Hinweis, dass deren Fehlendes dazukommt: **Alle Künstler prüfen** vorher ergibt eine genaue Zahl), und führt dann das **Fehlendes herunterladen** jedes Künstlers aus, einen Künstler nach dem anderen. Die Songs werden in der **Warteschlange** heruntergeladen. **Stopp** lässt den Künstler in Arbeit fertig werden und hält dann an.
+
+Nur eines von beiden läuft gleichzeitig, und der Lauf eines anderen Kontos blockiert deinen ebenfalls. Du siehst den Fortschritt deines eigenen Laufs (ein Admin sieht jeden), und im reinen Bibliotheksmodus sind beide gesperrt. Die Fortschrittszeile zählt den Künstler in Arbeit mit („Prüfe 1 von 87: Ace“) und zeigt nach **Stopp** „Stoppe …“, bis der Lauf beendet ist.
 
 ## Woher ein Titel kommt
 
