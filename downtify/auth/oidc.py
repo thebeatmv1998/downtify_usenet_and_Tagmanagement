@@ -15,9 +15,6 @@ from typing import Any, Mapping, Optional
 from urllib.parse import urlencode
 
 import httpx
-from joserfc import jwt
-from joserfc.jwk import KeySet
-from joserfc.jwt import JWTClaimsRegistry
 
 
 class OIDCError(ValueError):
@@ -164,6 +161,12 @@ def verify_id_token(
     expected_nonce: str,
 ) -> dict[str, Any]:
     """Verify the ID token signature, standard claims, audience and nonce."""
+
+    # Imported here: most deployments use a local admin account, and
+    # joserfc and its cryptography dependencies add noticeably to start-up.
+    from joserfc import jwt  # noqa: PLC0415
+    from joserfc.jwk import KeySet  # noqa: PLC0415
+    from joserfc.jwt import JWTClaimsRegistry  # noqa: PLC0415
 
     try:
         token = jwt.decode(

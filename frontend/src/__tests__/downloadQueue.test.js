@@ -100,6 +100,20 @@ describe('queue reconciliation', () => {
     expect(fixture.api.skipQueueSource).toHaveBeenCalledWith('abc')
   })
 
+  it('keeps finished and failed rows when Stop all ends the active ones', () => {
+    const done = job('done', { status: 'done', filename: 'done.mp3' })
+    const failed = job('failed', { status: 'error', message: 'no source' })
+    send(done)
+    send(failed)
+    send(job('active'))
+
+    send({ type: 'queue_stopped' })
+
+    expect(tracker.getBySong(done.song).state).toBe('done')
+    expect(tracker.getBySong(failed.song).state).toBe('failed')
+    expect(tracker.getBySong(job('active').song)).toBeNull()
+  })
+
   it('discards an old poll response after Stop all', async () => {
     send(job('visible'))
     let resolve

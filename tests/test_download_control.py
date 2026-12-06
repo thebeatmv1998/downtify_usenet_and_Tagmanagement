@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from downtify import download_control
 from downtify.downloads.downloader import Downloader
+from downtify.downloads.queue import PendingDownloads
+from downtify.integrations import notifications
 from downtify.services import downloads as download_service
 from downtify.web.routes import fork as api
 
@@ -109,11 +112,20 @@ class _Batches:
         self.finished.append((batch_id, succeeded, failed, status))
 
 
+class _Pending:
+    def __init__(self):
+        self.cleared = False
+
+    def clear(self):
+        self.cleared = True
+
+
 def test_stop_endpoint_cancels_tasks_clears_jobs_and_closes_batches(
     monkeypatch,
 ):
     task = _Task()
     batches = _Batches()
+    pending = _Pending()
 
     async def _broadcast(_message: Any):
         return None
@@ -125,10 +137,12 @@ def test_stop_endpoint_cancels_tasks_clears_jobs_and_closes_batches(
             'a': {'status': 'downloading'},
             'b': {'status': 'queued'},
             'c': {'status': 'done'},
+            'd': {'status': 'error', 'message': 'source failed'},
         },
     )
     monkeypatch.setattr(api.state, 'download_tasks', {task})
     monkeypatch.setattr(api.state, 'playlist_batch_store', batches)
+    monkeypatch.setattr(api.state, 'pending_downloads', pending)
     monkeypatch.setattr(api.state.connections, 'broadcast', _broadcast)
 
     result = asyncio.run(api.stop_all_downloads_endpoint())
@@ -137,8 +151,88 @@ def test_stop_endpoint_cancels_tasks_clears_jobs_and_closes_batches(
     assert result['tasks'] == 1
     assert result['batches'] == 1
     assert task.cancelled is True
-    assert api.state.download_jobs == {}
+    # Only the active jobs go: finished and failed rows stay for review.
+    assert api.state.download_jobs == {
+        'c': {'status': 'done'},
+        'd': {'status': 'error', 'message': 'source failed'},
+    }
+    # The stop survives a restart: no saved unfinished rows are left.
+    assert pending.cleared is True
     assert batches.finished == [(1, 3, 0, 'incomplete')]
+
+
+def test_stop_all_does_not_restore_the_stopped_queue(tmp_path, monkeypatch):
+    store = PendingDownloads(tmp_path / 'queue.db')
+    store.add([
+        download_service.pending_download(
+            {'song_id': 'waiting', 'name': 'Waiting'}, 'waiting'
+        )
+    ])
+
+    async def _broadcast(_message: Any):
+        return None
+
+    monkeypatch.setattr(
+        api.state,
+        'downloader',
+        SimpleNamespace(usenet_settings={}),
+    )
+    monkeypatch.setattr(
+        api.state, 'download_jobs', {'waiting': {'status': 'queued'}}
+    )
+    monkeypatch.setattr(api.state, 'download_tasks', set())
+    monkeypatch.setattr(api.state, 'playlist_batch_store', None)
+    monkeypatch.setattr(api.state, 'pending_downloads', store)
+    monkeypatch.setattr(api.state.connections, 'broadcast', _broadcast)
+
+    asyncio.run(api.stop_all_downloads_endpoint())
+
+    assert store.rows() == []
+    assert api.state.download_jobs == {}
+    assert asyncio.run(download_service.restore_download_queue()) == 0
+
+
+def test_stop_all_forgets_source_skip_requests():
+    download_control.request_source_skip('stopped-song')
+
+    download_control.stop_all()
+
+    assert download_control.source_skip_requested('stopped-song') is False
+
+
+def test_a_stopped_download_is_not_saved_as_failed(tmp_path, monkeypatch):
+    store = PendingDownloads(tmp_path / 'queue.db')
+    sent: list[tuple] = []
+
+    def download(song, progress, **kwargs):
+        raise download_control.DownloadCancelled()
+
+    async def broadcast(users, message):
+        return None
+
+    monkeypatch.setattr(
+        api.state, 'downloader', SimpleNamespace(download=download)
+    )
+    monkeypatch.setattr(api.state, 'download_jobs', {})
+    monkeypatch.setattr(api.state, 'download_semaphore', None)
+    monkeypatch.setattr(api.state, 'loop', None)
+    monkeypatch.setattr(api.state, 'pending_downloads', store)
+    monkeypatch.setattr(api.state.connections, 'broadcast_job', broadcast)
+    monkeypatch.setattr(
+        notifications, 'emit', lambda *args, **kwargs: sent.append(args)
+    )
+
+    with pytest.raises(download_control.DownloadCancelled):
+        asyncio.run(
+            download_service.run_download(
+                {'song_id': 'stopped', 'name': 'Stopped'}, 'stopped'
+            )
+        )
+
+    assert api.state.download_jobs == {}
+    assert store.rows() == []
+    assert store.failed_rows() == []
+    assert sent == []
 
 
 def test_skip_source_endpoint_requests_a_skip_for_a_running_song(monkeypatch):
@@ -268,7 +362,9 @@ def test_old_worker_cannot_repopulate_queue_after_stop(monkeypatch):
 
     with pytest.raises(download_control.DownloadCancelled):
         asyncio.run(
-            download_service.run_download({'song_id': 'old', 'name': 'Old'}, 'old')
+            download_service.run_download(
+                {'song_id': 'old', 'name': 'Old'}, 'old'
+            )
         )
 
     assert api.state.download_jobs == {}

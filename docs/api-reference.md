@@ -1116,6 +1116,7 @@ Current cookie configuration.
   "path": "/data/cookies.txt",
   "size": 2048,
   "updated_at": "2026-09-12T02:22:02.282849+00:00",
+  "refresh_minutes": 15,
   "health": {
     "state": "valid",
     "checked_at": "2026-09-12T02:30:00.000000+00:00",
@@ -1132,6 +1133,7 @@ Current cookie configuration.
 | `source`                                    | string \| null  | `"upload"`, `"env"` (`DOWNTIFY_COOKIES_FILE`), or `null` when unconfigured.                                                                                                                                                                                                                     |
 | `locked`                                    | boolean         | `true` when `DOWNTIFY_COOKIES_FILE` is set — uploads and deletions are then refused.                                                                                                                                                                                                            |
 | `size` / `updated_at`                       | integer \| null | Only reported for an uploaded file. `updated_at` also moves when the keep-alive saves rotated cookies.                                                                                                                                                                                          |
+| `refresh_minutes`                           | integer         | Minutes between keep-alive runs (`DOWNTIFY_COOKIES_REFRESH_MINUTES`). `0` means the timer is off; an upload is still checked once.                                                                                                                                                               |
 | `health.state`                              | string          | Last keep-alive result: `"valid"` (YouTube sees a signed-in account), `"signed_out"` (the session was refused — upload new cookies), `"no_account"` (no Google session in the file), `"error"` (YouTube couldn't be checked, see `message`) or `"unknown"` (not checked since start or upload). |
 | `health.checked_at` / `health.refreshed_at` | string \| null  | When the session was last checked, and when changed cookies were last saved.                                                                                                                                                                                                                    |
 | `health.bot_check_at`                       | string \| null  | When a download last hit YouTube's "confirm you're not a bot" wall.                                                                                                                                                                                                                             |

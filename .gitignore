@@ -10,8 +10,12 @@ wheels/
 
 .python-version
 .vscode
-docker/*
-!docker/cookies-keeper/
+# Local Docker bind mounts created by docker-compose.yml.
+/docker/downloads/
+/docker/data/
+/docker/slskd/
+/docker/usenet/
+/docker/cookies.txt
 
 .env
 
@@ -316,7 +320,7 @@ data/settings.json
 
 .claude/*
 !.claude/skills/
-data/
+/data/
 design/
 
 # Vendored Python wheels for offline image builds (shipped in the release

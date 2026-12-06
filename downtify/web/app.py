@@ -44,10 +44,8 @@ from downtify.auth.traffic import (
 )
 from downtify.core import paths
 from downtify.core.db import runtime as db_runtime
+from downtify.core.db.config import MARKER_NAME
 from downtify.core.db.core import Database
-from downtify.core.db.migrate_sqlite import (
-    MARKER_NAME,
-)
 from downtify.core.mdns import Announcer, discovery_enabled
 from downtify.core.server_identity import ServerIdentity
 from downtify.core.server_port import (
@@ -583,11 +581,6 @@ def build_app() -> FastAPI:
             logger.opt(exception=True).warning(
                 'Ownership backfill failed; will retry on next start'
             )
-        threading.Thread(
-            target=_warm_library_listing,
-            name='downtify-library-warm',
-            daemon=True,
-        ).start()
         # Keeps the cached Spotify track lists of known playlists fresh for
         # the playlist batch reports.
         app_state.spawn_task(
@@ -704,10 +697,12 @@ def build_app() -> FastAPI:
                 if await announcer.start():
                     app_state.state.discovery = announcer
         # The liked songs playlist is a file; if it was deleted (or the
-        # library moved) while Downtify was off, write it again.
+        # library moved) while Downtify was off, write it again. A normal
+        # start only stats it, so a restart never rewrites the M3U and makes
+        # media servers rescan the whole playlist.
         try:
             with timings.step('liked songs playlist'):
-                like_service._sync_liked_playlist()
+                like_service.sync_liked_playlist_if_missing()
         except Exception:
             logger.exception('Liked songs playlist: could not sync')
         # A library upgrade can run for hours, so a restart in the
@@ -730,6 +725,15 @@ def build_app() -> FastAPI:
             logger.exception('Download queue: could not restore')
         timings.log_ready()
 
+        # Only after the server is ready: these scan the whole library or
+        # rewrite a file, and must not compete with database migrations and
+        # the queue restore above. The first library page waits for the
+        # listing if it arrives before this finishes.
+        threading.Thread(
+            target=_warm_library_listing,
+            name='downtify-library-warm',
+            daemon=True,
+        ).start()
         yield
 
         if app_state.state.discovery is not None:

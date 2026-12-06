@@ -210,8 +210,12 @@ def test_endpoint_upload_and_delete_round_trip(tmp_path, monkeypatch):
     )
     assert uploaded['configured'] is True
     assert uploaded['warnings'] == []
+    assert uploaded['refresh_minutes'] == 15
 
-    assert settings_routes.get_cookies_endpoint()['source'] == 'upload'
+    status = settings_routes.get_cookies_endpoint()
+    assert status['source'] == 'upload'
+    monkeypatch.setenv('DOWNTIFY_COOKIES_REFRESH_MINUTES', '0')
+    assert settings_routes.get_cookies_endpoint()['refresh_minutes'] == 0
 
     deleted = asyncio.run(settings_routes.delete_cookies_endpoint())
     assert deleted['deleted'] is True

@@ -97,7 +97,10 @@
         t('settings.cookiesSignedOutHint')
       }}
     </p>
-    <p v-if="status.configured" class="text-xs text-pretty text-muted">
+    <p
+      v-if="status.configured && status.refresh_minutes !== 0"
+      class="text-xs text-pretty text-muted"
+    >
       {{ t('settings.cookiesKeepAliveHint') }}
     </p>
 

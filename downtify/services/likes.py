@@ -13,7 +13,9 @@ from fastapi import (
 )
 from loguru import logger
 
+from downtify.playlists import m3u
 from downtify.playlists.likes import (
+    LIKED_PLAYLIST_NAME,
     LikedTracks,
     sync_liked_playlist,
 )
@@ -60,6 +62,23 @@ def _sync_liked_playlist() -> None:
         )
     except Exception:
         logger.exception('Liked songs playlist sync failed')
+
+
+def sync_liked_playlist_if_missing() -> None:
+    """Rewrite the liked playlist only when its file is gone.
+
+    Called at start-up: a normal start must not rewrite the whole M3U (and
+    make every media server rescan it) just because Downtify restarted.
+    If the file was deleted while Downtify was off, it comes back.
+    """
+
+    if state.likes is None or state.downloader is None:
+        return
+    ctx = app_state.library_context()
+    path = m3u.m3u_path_for(ctx.download_dir, LIKED_PLAYLIST_NAME)
+    if path.is_file():
+        return
+    _sync_liked_playlist()
 
 
 def announce_likes() -> None:

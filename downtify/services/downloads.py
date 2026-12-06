@@ -754,8 +754,7 @@ def _cancel_generation_kwargs(
     except (TypeError, ValueError):
         return {}
     if 'cancel_generation' in parameters or any(
-        p.kind is inspect.Parameter.VAR_KEYWORD
-        for p in parameters.values()
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
     ):
         return {'cancel_generation': generation}
     return {}
@@ -1105,11 +1104,16 @@ async def _run_download_locked(
             if delay_seconds > 0:
                 await asyncio.sleep(delay_seconds)
     except Exception as exc:
-        stopped = isinstance(exc, download_control.DownloadCancelled)
-        if stopped:
-            message = 'Stopped'
+        if isinstance(exc, download_control.DownloadCancelled):
+            # Stop all downloads, not a failure: forget the job instead of
+            # leaving it in the Failed tab (or restoring it on the next
+            # start) and do not send a failure notification.
             logger.info('Download stopped for {}', song_id)
-        elif isinstance(
+            if state.download_jobs.get(song_id) is job:
+                del state.download_jobs[song_id]
+            await _forget_pending([song_id])
+            raise
+        if isinstance(
             exc, (NoAudioMatchError, TrackTooLongError, QuotaExceededError)
         ):
             # An expected outcome, not a crash: no traceback in the log.
@@ -1142,22 +1146,17 @@ async def _run_download_locked(
         notifications.emit(
             'download_failed', activity_service.song_label(song), message
         )
-        if not stopped:
-            await state.connections.broadcast_job(
-                job_users(job),
-                {
-                    'song': song,
-                    'progress': 0,
-                    'message': message,
-                    'status': 'error',
-                    'sources': sources,
-                    **(
-                        {'provider': sources[-1]['provider']}
-                        if sources
-                        else {}
-                    ),
-                },
-            )
+        await state.connections.broadcast_job(
+            job_users(job),
+            {
+                'song': song,
+                'progress': 0,
+                'message': message,
+                'status': 'error',
+                'sources': sources,
+                **({'provider': sources[-1]['provider']} if sources else {}),
+            },
+        )
         raise
     return filename
 
@@ -1366,6 +1365,26 @@ async def restore_download_queue() -> int:
         return 0
     if await asyncio.to_thread(store.paused):
         queue_pause.pause()
+    # Older builds recorded Stop all as a failure ("Stopped") in the failed
+    # store. It was not a failure and must not reappear in the Failed tab or
+    # in "Still missing" after this update - nor be retried by the
+    # update-time requeue below.
+    try:
+        failed = await asyncio.to_thread(store.failed_rows)
+    except Exception:
+        logger.exception('Could not read the saved failed downloads')
+        failed = []
+    stopped = [
+        row.song_id
+        for row in failed
+        if str(row.message or '').strip().casefold() == 'stopped'
+    ]
+    if stopped:
+        await asyncio.to_thread(store.forget_failed, stopped)
+        logger.info(
+            'Download queue: forgot {} stopped job(s) from an older version',
+            len(stopped),
+        )
     if state.retry_failed_after_update:
         # A new version may download what failed: the saved failed
         # jobs run again, once, as if each was retried.

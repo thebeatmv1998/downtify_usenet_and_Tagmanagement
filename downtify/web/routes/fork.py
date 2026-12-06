@@ -492,7 +492,9 @@ async def library_tags_release(
 async def library_duplicates() -> dict[str, Any]:
     """Duplicate titles and albums already in the library listing."""
 
-    entries = await asyncio.to_thread(list_library_entries, app_state.library_context())
+    entries = await asyncio.to_thread(
+        list_library_entries, app_state.library_context()
+    )
     return await asyncio.to_thread(duplicates.find_duplicates, entries)
 
 
@@ -542,6 +544,11 @@ async def stop_all_downloads_endpoint() -> dict:
     """
 
     generation = download_control.stop_all()
+    # Clear the persisted copy before the workers unwind. `run_download`
+    # keeps its saved row when its task is cancelled (a restart normally
+    # resumes it), so without this the stopped queue would come back after
+    # the next restart.
+    await asyncio.to_thread(download_service.drop_pending)
     tasks = [task for task in state.download_tasks if not task.done()]
     for task in tasks:
         task.cancel()
@@ -550,7 +557,14 @@ async def stop_all_downloads_endpoint() -> dict:
         for job in state.download_jobs.values()
         if job.get('status') in {'queued', 'downloading'}
     )
-    state.download_jobs.clear()
+    # Stop the active jobs only. Finished downloads and the Failed tab stay
+    # available (the "Clear all" button removes those).
+    for song_id, job in list(state.download_jobs.items()):
+        if job.get('status') in {'queued', 'downloading'}:
+            del state.download_jobs[song_id]
+    # Tell the UI at once; clearing SABnzbd's queue and closing batches can
+    # take a moment and must not leave the stopped rows on screen.
+    await state.connections.broadcast({'type': 'queue_stopped'})
     usenet = getattr(state.downloader, 'usenet_settings', {}) or {}
     sab_result = {'removed': 0, 'errors': []}
     if usenet.get('enabled'):
@@ -581,7 +595,6 @@ async def stop_all_downloads_endpoint() -> dict:
                 status='incomplete',
             )
             batches += 1
-    await state.connections.broadcast({'type': 'queue_stopped'})
     return {
         'stopped': active,
         'sabnzbd': sab_result,
@@ -593,7 +606,9 @@ async def stop_all_downloads_endpoint() -> dict:
 
 def _require_monitor_db() -> PlaylistMonitorDB:
     if state.monitor_db is None:
-        raise HTTPException(status_code=500, detail='Monitor database not ready')
+        raise HTTPException(
+            status_code=500, detail='Monitor database not ready'
+        )
     return state.monitor_db
 
 
@@ -676,9 +691,7 @@ async def _queue_artist_discography(
                     )
                     for song, job_id in zip(songs, ids):
                         job = state.download_jobs.get(job_id) or {}
-                        if job.get('status') == 'done' and job.get(
-                            'filename'
-                        ):
+                        if job.get('status') == 'done' and job.get('filename'):
                             await asyncio.to_thread(
                                 db.mark_track_downloaded,
                                 playlist.id,

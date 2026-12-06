@@ -27,11 +27,10 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from downtify.core.db.config import GROUP_FILES, Dialect
+from downtify.core.db.config import GROUP_FILES, MARKER_NAME, Dialect
 from downtify.core.db.core import Database
 from downtify.core.db.migrations.runner import run_migrations
 
-MARKER_NAME = 'MIGRATED_TO_POSTGRES'
 BATCH_SIZE = 5000
 _MIGRATION_TABLE = 'schema_migrations'
 

@@ -16,8 +16,6 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 
-from psycopg_pool import ConnectionPool
-
 from downtify.core.db.config import DbConfig, Dialect
 from downtify.core.db.errors import (
     DatabaseError,
@@ -30,7 +28,7 @@ from downtify.core.db.sqlite_utils import connect_sqlite
 
 T = TypeVar('T')
 
-_POOLS: dict[tuple[str, str | None], ConnectionPool] = {}
+_POOLS: dict[tuple[str, str | None], Any] = {}
 _POOLS_LOCK = threading.Lock()
 
 
@@ -157,7 +155,7 @@ class Database:
         dialect: Dialect,
         *,
         path: Path | None = None,
-        pool: ConnectionPool | None = None,
+        pool: Any = None,
         pool_key: tuple[str, str | None] | None = None,
     ) -> None:
         self.dialect = dialect
@@ -182,6 +180,10 @@ class Database:
         timeout: float = 10.0,
         search_path: str | None = None,
     ) -> Database:
+        # Imported here: a SQLite-only install never pays for psycopg and
+        # its pool at start-up.
+        from psycopg_pool import ConnectionPool  # noqa: PLC0415
+
         key = (url, search_path)
         with _POOLS_LOCK:
             pool = _POOLS.get(key)

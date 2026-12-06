@@ -289,7 +289,10 @@ API.onMessage((data) => {
   if (data.type === 'queue_stopped') {
     queueEpoch += 1
     stopQueuePoll()
-    removeItems(() => true)
+    // Only running/waiting rows were stopped; finished and failed rows
+    // stay visible (the server keeps them too).
+    removeItems((item) => item.isDownloading() || item.isQueued())
+    syncQueueFromServer().catch(() => {})
     return
   }
   if (data.type === 'queue_reload') {

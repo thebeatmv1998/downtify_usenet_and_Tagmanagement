@@ -82,6 +82,9 @@ def stop_all() -> int:
     global _GENERATION
     with _LOCK:
         _GENERATION += 1
+        # A skip requested for a job that is now stopped must not follow a
+        # later retry of the same song into its first source.
+        _SKIP_REQUESTS.clear()
         return _GENERATION
 
 

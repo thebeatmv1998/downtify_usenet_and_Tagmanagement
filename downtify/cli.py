@@ -20,11 +20,6 @@ from downtify.core import paths
 from downtify.core.db import runtime as db_runtime
 from downtify.core.db.config import DbConfig
 from downtify.core.db.core import Database
-from downtify.core.db.migrate_sqlite import (
-    MigrationError,
-    format_report,
-    migrate,
-)
 from downtify.core.log import setup_logging
 from downtify.core.proxy import configure_outbound_proxy
 from downtify.core.server_identity import ServerIdentity
@@ -106,6 +101,14 @@ def _db_migrate(args: argparse.Namespace) -> int:
     """``python main.py db-migrate --from-sqlite DIR --to URL [--force]``:
     copy an SQLite install into the PostgreSQL database at URL. Returns the
     exit status: 0 when every table checks out, 1 otherwise."""
+
+    # Imported only for db-migrate: the web server must not pay for psycopg
+    # and the migration module at start-up.
+    from downtify.core.db.migrate_sqlite import (  # noqa: PLC0415
+        MigrationError,
+        format_report,
+        migrate,
+    )
 
     url = (args.to or '').strip()
     if not url:

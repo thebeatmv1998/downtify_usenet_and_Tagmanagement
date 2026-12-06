@@ -20,4 +20,9 @@ downtify-usenet.tar.gz
 *.bundle
 /downloads
 /data
+/docker/downloads
+/docker/data
+/docker/slskd
+/docker/usenet
+/docker/cookies.txt
 design

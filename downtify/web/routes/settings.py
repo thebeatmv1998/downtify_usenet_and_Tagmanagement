@@ -124,6 +124,19 @@ def _require_cookies_store() -> CookiesStore:
     return state.cookies_store
 
 
+def _cookie_status(store: CookiesStore) -> dict[str, Any]:
+    """``CookiesStore.status()`` plus how often the keep-alive runs.
+
+    The settings page uses ``refresh_minutes`` to hide the keep-alive hint
+    when an operator turned it off with ``DOWNTIFY_COOKIES_REFRESH_MINUTES=0``.
+    """
+
+    return {
+        **store.status(),
+        'refresh_minutes': cookie_refresh.interval_minutes(),
+    }
+
+
 @router.get('/api/cookies')
 def get_cookies_endpoint() -> dict[str, Any]:
     """Current cookie configuration, for the settings UI.
@@ -131,7 +144,7 @@ def get_cookies_endpoint() -> dict[str, Any]:
     ``locked`` means ``DOWNTIFY_COOKIES_FILE`` is set: that deployment
     manages its own cookie file, so uploads and deletions are refused.
     """
-    return _require_cookies_store().status()
+    return _cookie_status(_require_cookies_store())
 
 
 @router.post('/api/cookies')
@@ -169,7 +182,7 @@ async def upload_cookies_endpoint(request: Request) -> dict[str, Any]:
         asyncio.to_thread(cookie_refresh.refresh_cookies, store),
         name='cookie-check-after-upload',
     )
-    return {**store.status(), 'warnings': warnings}
+    return {**_cookie_status(store), 'warnings': warnings}
 
 
 @router.post('/api/cookies/check')
@@ -179,7 +192,7 @@ async def check_cookies_endpoint() -> dict[str, Any]:
     (``health`` in the answer - see ``downtify/sources/ytdlp/cookie_refresh.py``)."""
     store = _require_cookies_store()
     await asyncio.to_thread(cookie_refresh.refresh_cookies, store)
-    return store.status()
+    return _cookie_status(store)
 
 
 @router.delete('/api/cookies')
@@ -200,7 +213,7 @@ async def delete_cookies_endpoint() -> dict[str, Any]:
         raise HTTPException(
             status_code=500, detail=f'Could not delete the file: {exc}'
         ) from exc
-    return {**store.status(), 'deleted': deleted}
+    return {**_cookie_status(store), 'deleted': deleted}
 
 
 @router.get('/api/settings')

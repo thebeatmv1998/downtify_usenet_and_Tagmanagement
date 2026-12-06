@@ -449,6 +449,23 @@ def test_restart_brings_failed_jobs_back_without_running_them(queue):
     assert 'saved_failed' not in row
 
 
+def test_restart_forgets_stopped_failures_from_an_older_version(
+    queue, monkeypatch
+):
+    _downloader, _connections, store = queue
+    store.save_failed(PendingDownload('stopped', _song('stopped')), 'Stopped')
+    store.save_failed(PendingDownload('real', _song('real')), 'Error: x')
+    # The first start after an update retries old failures; stopped jobs
+    # must be filtered out before that requeue.
+    monkeypatch.setattr(app_state.state, 'retry_failed_after_update', True)
+
+    asyncio.run(download_service.restore_download_queue())
+
+    assert 'stopped' not in app_state.state.download_jobs
+    assert [row.song_id for row in store.rows()] == ['real']
+    assert store.failed_rows() == []
+
+
 def test_retrying_a_restored_failure_forgets_it(queue):
     downloader, _connections, store = queue
     store.save_failed(PendingDownload('f1', _song('f1')), 'Error: x')

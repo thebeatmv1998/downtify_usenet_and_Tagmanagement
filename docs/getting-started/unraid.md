@@ -137,28 +137,20 @@ YouTube aggressively gates datacenter IPs. If downloads or metadata lookups fail
   this fork's image.
 - **When YouTube still answers `LOGIN_REQUIRED` on every player client**
   (visible with `DOWNTIFY_YT_VERBOSE=1` in the log), only a signed-in
-  session helps. The **cookies-keeper** sidecar automates that: a
-  Chromium with a persistent profile whose YouTube session is exported
-  as a `cookies.txt` every 10 minutes — no manual re-uploads. Build it
-  from the repo (`docker/cookies-keeper/`), log in once, done:
-
-  ```sh
-  cd /mnt/user/appdata/downtify-src/docker/cookies-keeper
-  docker build -t cookies-keeper:latest .
-  # Docker → Add Container:
-  #   Repository: cookies-keeper:latest, WebUI port → 3000
-  #   Path: /mnt/user/appdata/cookies-keeper/config → /config
-  #   Path: /mnt/user/appdata/downtify → /out   (the Downtify /data volume)
-  ```
-
-  Open the container's web UI, log into youtube.com once — from then on
-  `/out/cookies.txt` refreshes itself. Point Downtify at it:
-  `DOWNTIFY_COOKIES_FILE=/data/cookies.txt` (Downtify re-reads the file
-  on every download; the keeper only overwrites it with an
-  authenticated jar, so a logged-out browser never clobbers it).
-- Upload a fresh `cookies.txt` in **Settings → YouTube cookies** (exported while
-  logged into YouTube), or mount one and set `DOWNTIFY_COOKIES_FILE=/data/cookies.txt`.
-  Downtify re-reads the file on every download, so updating it needs no restart.
+  session helps. Export a `cookies.txt` from a private/incognito window
+  logged into YouTube, close that window, then upload it in
+  **Settings → YouTube cookies**. Downtify validates it, shows whether
+  YouTube still sees a signed-in account, and keeps the session alive
+  every 15 minutes (`DOWNTIFY_COOKIES_REFRESH_MINUTES`; `0` turns that
+  off). See [YouTube Cookies](../features/youtube-cookies.md).
+- **Upgrading from an older fork release:** remove the old
+  **cookies-keeper** sidecar. It is no longer shipped or needed, and its
+  Chromium profile rotates the same account's session cookies, which can
+  sign the copy Downtify uses out again.
+- For an unattended cookie file, mount it writable (no `:ro`) and set
+  `DOWNTIFY_COOKIES_FILE=/data/cookies.txt`. The keep-alive then saves
+  rotated cookies back into that file; a read-only mount is still used
+  but goes stale.
 - Optionally set `DOWNTIFY_YT_PO_TOKEN` (format `client.context+token`, e.g.
   `web.gvs+ABC123`) — see the yt-dlp wiki on PO Tokens.
 - `DOWNTIFY_YT_PLAYER_CLIENTS` overrides the yt-dlp player client order if the

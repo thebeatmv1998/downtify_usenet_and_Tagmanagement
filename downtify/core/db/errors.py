@@ -10,8 +10,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 from collections.abc import Iterator
-
-import psycopg
+from typing import Any
 
 
 class DatabaseError(Exception):
@@ -59,7 +58,9 @@ def _translate_sqlite(exc: sqlite3.Error, msg: str) -> DatabaseError:
     return DatabaseError(msg)
 
 
-def _translate_psycopg(exc: psycopg.Error, msg: str) -> DatabaseError:
+def _translate_psycopg(exc: Any, msg: str) -> DatabaseError:
+    import psycopg  # noqa: PLC0415
+
     sqlstate = getattr(exc, 'sqlstate', None)
     if sqlstate in _RETRY_SQLSTATES:
         return SerializationRetry(msg)
@@ -88,6 +89,11 @@ def translate(exc: BaseException) -> DatabaseError | None:
     msg = str(exc)
     if isinstance(exc, sqlite3.Error):
         return _translate_sqlite(exc, msg)
+    # Imported lazily: SQLite-only installs do not need psycopg at all.
+    try:
+        import psycopg  # noqa: PLC0415
+    except ImportError:  # pragma: no cover - psycopg is a dependency
+        return None
     if isinstance(exc, psycopg.Error):
         return _translate_psycopg(exc, msg)
     return None

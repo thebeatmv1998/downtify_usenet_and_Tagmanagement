@@ -606,6 +606,21 @@ def test_the_playlist_is_rewritten_at_startup_if_the_file_was_removed(
     _like('a.mp3')
     _liked_m3u(app_state).unlink()
 
-    like_service._sync_liked_playlist()
+    like_service.sync_liked_playlist_if_missing()
 
     assert _liked_m3u(app_state).is_file()
+
+
+def test_startup_leaves_an_existing_playlist_untouched(app_state, monkeypatch):
+    _track(app_state, 'a.mp3')
+    _like('a.mp3')
+    before = _liked_m3u(app_state).stat().st_mtime_ns
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError('the startup check rewrote the playlist')
+
+    monkeypatch.setattr(like_service, 'sync_liked_playlist', unexpected)
+
+    like_service.sync_liked_playlist_if_missing()
+
+    assert _liked_m3u(app_state).stat().st_mtime_ns == before

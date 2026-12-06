@@ -61,9 +61,9 @@ LABEL version="3.15.0-usenet.1"
 LABEL description="Self-hosted Spotify/YouTube Music downloader with Usenet (Newznab + SABnzbd) and Soulseek support"
 
 # Unraid/usenet fork of henriquesebastiao/downtify: adds the Usenet audio
-# source (Newznab indexers + SABnzbd), the YouTube bot-check helpers
-# (cookies-keeper, PO-Token provider), album folder cover repair, merge
-# split albums, playlist .m3u rebuild, a tag editor and a duplicate finder.
+# source (Newznab indexers + SABnzbd), the yt-dlp PO-Token helper, album
+# folder cover repair, merge split albums, playlist .m3u rebuild, a tag
+# editor and a duplicate finder.
 LABEL org.opencontainers.image.title="Downtify (usenet)" \
     org.opencontainers.image.description="Download your Spotify, YouTube Music and Deezer playlists and songs along with album art and metadata, with optional Usenet (Newznab + SABnzbd) and Soulseek audio sources." \
     org.opencontainers.image.version="3.15.0-usenet.1" \
