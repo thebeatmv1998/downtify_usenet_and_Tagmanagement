@@ -35,7 +35,7 @@ __pycache__/
 .Python
 build/
 develop-eggs/
-downloads/
+/downloads/
 eggs/
 .eggs/
 # Anchored: frontend/src/lib and docs/.vitepress/lib are source code.
