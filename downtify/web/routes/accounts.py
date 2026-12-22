@@ -6,6 +6,13 @@
 * ``/api/activity...`` - admins read the activity log and see what is
   playing; every player reports what it plays to
   ``POST /api/activity/playback``.
+* ``/api/playback...`` - a user's own players, so one device can
+  continue where another is ("Continue here"), and drive one of them
+  from another (``POST /api/playback/command``; every report also
+  reaches the user's sockets as ``playback_state``) and play in sync
+  (``/api/playback/sync``: a group of those players, one leading; the
+  clock and the leader's state travel over ``WS /api/ws``, see
+  :mod:`downtify.services.playback_sync`).
 
 Who may call what is in :data:`downtify.auth.core.RULES`; the routes here
 only check *whose* data it is. Stores: :mod:`downtify.auth.users`,
@@ -15,12 +22,19 @@ only check *whose* data it is. Stores: :mod:`downtify.auth.users`,
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+import math
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from loguru import logger
 
-from downtify.auth.activity import KINDS, clean_track, track_label
+from downtify.auth.activity import (
+    KINDS,
+    clean_queue,
+    clean_track,
+    clean_volume,
+    track_label,
+)
 from downtify.auth.core import (
     SESSION_COOKIE,
     AuthStore,
@@ -29,9 +43,17 @@ from downtify.auth.core import (
 )
 from downtify.auth.users import ROLE_USER, UserError, UserStore
 from downtify.monitor.core import delete_user_watches
-from downtify.services import access, quota
+from downtify.player.sync import (
+    LeaderStillThere,
+    NoOutput,
+    SyncError,
+    UnknownPlayer,
+)
+from downtify.services import access, playback_sync, quota
 from downtify.services import activity as activity_service
+from downtify.services import playback as playback_service
 from downtify.services import state as app_state
+from downtify.services import user_folders as user_folder_service
 from downtify.web import deps
 
 router = APIRouter()
@@ -213,11 +235,22 @@ async def sign_out_everywhere(
 
 
 def _with_devices(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*users* with how many apps each paired and, once they have one,
+    the folder their downloads go into (``folder``, issue #695)."""
+
     counts: dict[int, int] = {}
     for device in _store().list_devices():
         uid = int(device['user_id'])
         counts[uid] = counts.get(uid, 0) + 1
-    return [{**u, 'devices': counts.get(u['id'], 0)} for u in users]
+    folders = user_folder_service.folders()
+    return [
+        {
+            **u,
+            'devices': counts.get(u['id'], 0),
+            **({'folder': folders[u['id']]} if u['id'] in folders else {}),
+        }
+        for u in users
+    ]
 
 
 @router.get('/api/users')
@@ -409,7 +442,7 @@ def _build_user_stats() -> dict[str, Any]:
 def _forget_user_library(user_id: int) -> None:
     """Release a deleted account's library: track ownership, likes,
     manual playlists, saved links, podcast shows, watches, listens, play
-    history and traffic. Files stay on disk (now admin-visible)."""
+    history, traffic and Subsonic stars and queue. Files stay on disk (now admin-visible)."""
 
     try:
         if app_state.state.track_owners is not None:
@@ -430,8 +463,12 @@ def _forget_user_library(user_id: int) -> None:
             app_state.state.discover.remove_user(user_id)
         if app_state.state.play_history is not None:
             app_state.state.play_history.remove_user(user_id)
+        if app_state.state.listenbrainz is not None:
+            app_state.state.listenbrainz.remove_user(user_id)
         if app_state.state.traffic is not None:
             app_state.state.traffic.remove_user(user_id)
+        if app_state.state.subsonic is not None:
+            app_state.state.subsonic.remove_user(user_id)
         if app_state.state.monitor_db is not None:
             delete_user_watches(app_state.state.monitor_db, user_id)
     except Exception:
@@ -478,7 +515,16 @@ async def report_playback(request: Request) -> dict[str, Any]:
     tab, an app install), ``state`` ``playing``, ``paused`` or
     ``stopped``, ``track`` ``{title, artist, album, file | track_id,
     duration, cover}``. Send it when a song starts, on pause/resume and
-    stop, and about every 30 s while playing."""
+    stop, and about every 30 s while playing. ``queue`` (optional)
+    ``{items: [track, ...], index}`` is the player's queue and which of
+    its songs plays; a report without it keeps the last one sent, so
+    send it when the queue or the song changes, not with every
+    heartbeat. ``device_name`` (optional, text, 40 characters at most) is
+    the name the user gave this web player: it is the player's ``client``
+    in the sessions, in place of the browser or the host name the network
+    gives (a paired app keeps its own name). ``volume`` (optional, a
+    number from 0 to 1) is the player's own volume; it shows in the
+    sessions, and a report without it keeps the last one."""
 
     me = _me(request)
     payload = await _json(request)
@@ -493,21 +539,358 @@ async def report_playback(request: Request) -> dict[str, Any]:
     except (TypeError, ValueError):
         position = 0.0
     client = await asyncio.to_thread(
-        activity_service.client_label, request, me
+        activity_service.client_label, request, me, payload.get('device_name')
     )
-    player = str(payload.get('player') or me.device_id or 'web')[:64]
+    player = str(payload.get('player') or me.device_id or 'web')
+    key = _player_key(me, player)
     started = app_state.state.now_playing.report(
         user_id=me.user_id,
         username=me.username,
-        player=f'{me.device_id}:{player}',
+        player=key,
         client=client,
         state=state,
         track=track,
         position=position,
         ip=activity_service.request_ip(request),
+        queue=clean_queue(payload.get('queue')),
+        volume=clean_volume(payload.get('volume')),
     )
     if started:
         await activity_service.log_activity(
             request, 'playback', track_label(track), {'track': track}
         )
+    await _broadcast_playback_state(me.user_id, key)
+    await playback_sync.after_report(me.user_id, key, state)
+    return {'ok': True}
+
+
+async def _broadcast_playback_state(user_id: int, key: str) -> None:
+    """Tell the user's sockets how the player known as *key* stands: its
+    session without ``queue`` and ``current``, or ``stopped``."""
+
+    session = app_state.state.now_playing.session(user_id, key)
+    if session is None:
+        message: dict[str, Any] = {
+            'type': 'playback_state',
+            'id': key,
+            'stopped': True,
+        }
+    else:
+        session.pop('queue', None)
+        message = {'type': 'playback_state', 'session': session}
+    await app_state.state.connections.send_user(user_id, message)
+
+
+# ── Your players ────────────────────────────────────────────────────────
+
+
+def _player_key(me: Principal, player: str) -> str:
+    """How :class:`NowPlaying` knows a player: its device and its id."""
+
+    return f'{me.device_id}:{player[:64]}'
+
+
+@router.get('/api/playback/sessions')
+async def playback_sessions(
+    request: Request, player: str = Query('')
+) -> list[dict[str, Any]]:
+    """The signed-in user's players heard from in the last 90 seconds,
+    latest first: ``[{id, player, client, track, paused, position,
+    queue, started_at, seconds_ago, current}]`` (plus ``volume``, 0 to 1,
+    once the player has said what it is). ``position`` is where
+    the song should be now; ``queue`` is ``{items, index}`` or ``null``.
+    Songs carry both ``file`` and ``track_id`` when the library knows
+    them. ``player`` is the caller's own player id, marked ``current``.
+    Never anyone else's players."""
+
+    me = _me(request)
+    own = _player_key(me, player) if player else ''
+    sessions = await asyncio.to_thread(
+        playback_service.with_both_ids,
+        app_state.state.now_playing.sessions(me.user_id),
+    )
+    for session in sessions:
+        session['current'] = session['id'] == own
+    return sessions
+
+
+@router.post('/api/playback/transfer')
+async def transfer_playback(request: Request) -> dict[str, Any]:
+    """``{id}``: this device took over that player's song. The user's
+    sockets get ``{type: 'playback_transferred', id, player, to}``
+    (``to``: the device that took over), and the player whose id it is
+    pauses. 404 for an id that isn't one of the user's players."""
+
+    me = _me(request)
+    payload = await _json(request)
+    session_id = str(payload.get('id') or '')
+    sessions = app_state.state.now_playing.sessions(me.user_id)
+    source = next((s for s in sessions if s['id'] == session_id), None)
+    if source is None:
+        raise HTTPException(status_code=404, detail='No such player')
+    client = await asyncio.to_thread(
+        activity_service.client_label, request, me, payload.get('device_name')
+    )
+    await app_state.state.connections.send_user(
+        me.user_id,
+        {
+            'type': 'playback_transferred',
+            'id': source['id'],
+            'player': source['player'],
+            'to': client,
+        },
+    )
+    return {'ok': True}
+
+
+COMMANDS = ('play', 'pause', 'next', 'previous', 'seek', 'load', 'volume')
+
+
+def _seconds(value: Any) -> float | None:
+    """*value* as a number of seconds (``>= 0``), or ``None``."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def _level(value: Any) -> float | None:
+    """*value* as a volume from 0 to 1, or ``None`` (not a number, or
+    outside the range)."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or not 0 <= value <= 1:
+        return None
+    return float(value)
+
+
+@router.post('/api/playback/command')
+async def command_playback(request: Request) -> dict[str, Any]:
+    """``{id, action, position?, queue?, level?}``: drive one of the
+    user's own players. ``id`` is a session id of ``GET
+    /api/playback/sessions`` (404 for any other; ``volume`` also takes
+    the id of a connected device that plays nothing); ``action`` is
+    ``play``, ``pause``, ``next``, ``previous``, ``seek`` (needs
+    ``position``, seconds), ``load`` (needs ``queue`` ``{items, index}``,
+    ``position`` defaults to 0) or ``volume`` (needs ``level``, 0 to 1:
+    400 outside it). The user's sockets get ``{type: 'playback_command',
+    id, player, action, from}`` plus ``position``, ``queue`` and
+    ``level`` where they apply; the player whose id it is carries it
+    out. ``from`` names the device that sent it."""
+
+    me = _me(request)
+    payload = await _json(request)
+    action = str(payload.get('action') or '')
+    if action not in COMMANDS:
+        raise HTTPException(status_code=400, detail='Unknown action')
+    position = _seconds(payload.get('position'))
+    if action == 'seek' and position is None:
+        raise HTTPException(
+            status_code=400, detail='position is required (seconds)'
+        )
+    if (
+        action == 'load'
+        and payload.get('position') is not None
+        and position is None
+    ):
+        raise HTTPException(status_code=400, detail='Bad position')
+    queue = clean_queue(payload.get('queue')) if action == 'load' else None
+    if action == 'load' and not (queue and queue['items']):
+        raise HTTPException(status_code=400, detail='queue is required')
+    level = _level(payload.get('level'))
+    if action == 'volume' and level is None:
+        raise HTTPException(
+            status_code=400, detail='level is required (0 to 1)'
+        )
+    session_id = str(payload.get('id') or '')
+    player = next(
+        (
+            s
+            for s in app_state.state.now_playing.sessions(me.user_id)
+            if s['id'] == session_id
+        ),
+        None,
+    )
+    if player is None and action == 'volume':
+        # A device that plays nothing has no session, but has a volume.
+        player = app_state.state.sync_groups.presence.get(
+            me.user_id, session_id
+        )
+    if player is None:
+        raise HTTPException(status_code=404, detail='No such player')
+    message: dict[str, Any] = {
+        'type': 'playback_command',
+        'id': player['id'],
+        'player': player['player'],
+        'action': action,
+        'from': await asyncio.to_thread(
+            activity_service.client_label,
+            request,
+            me,
+            payload.get('device_name'),
+        ),
+    }
+    if action == 'seek':
+        message['position'] = position
+    if action == 'volume':
+        message['level'] = level
+    if queue is not None:
+        message['position'] = position or 0.0
+        message['queue'] = await asyncio.to_thread(
+            playback_service.queue_with_both_ids, queue
+        )
+    await app_state.state.connections.send_user(me.user_id, message)
+    return {'ok': True}
+
+
+# -- Playing in sync ------------------------------------------------------
+
+
+@router.get('/api/playback/sync')
+async def get_playback_sync(request: Request) -> Optional[dict[str, Any]]:
+    """The user's sync group ``{id, leader, members}`` (each ``{id,
+    player}``, ``members`` including the leader) or ``null``."""
+
+    me = _me(request)
+    outcome = app_state.state.sync_groups.check(
+        me.user_id, app_state.state.now_playing
+    )
+    await playback_sync.publish(me.user_id, outcome)
+    return outcome.group
+
+
+@router.post('/api/playback/sync')
+async def start_playback_sync(request: Request) -> dict[str, Any]:
+    """``{leader, members: [id, ...]}`` (session ids of ``GET
+    /api/playback/sessions``): the user's players play in sync, the
+    leader giving the tempo. Replaces any group. 404 for an id that isn't
+    one of the user's players, 400 for fewer than two devices. Answers
+    the group; the user's sockets get ``{type: 'playback_sync', group}``."""
+
+    me = _me(request)
+    payload = await _json(request)
+    members = payload.get('members')
+    ids = (
+        [i for i in members if isinstance(i, str)]
+        if isinstance(members, list)
+        else []
+    )
+    try:
+        group = app_state.state.sync_groups.create(
+            me.user_id,
+            str(payload.get('leader') or ''),
+            ids,
+            app_state.state.now_playing,
+        )
+    except UnknownPlayer as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SyncError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await playback_sync.send_group(me.user_id, group)
+    await playback_sync.refresh_queue(me.user_id, group)
+    return group
+
+
+@router.post('/api/playback/sync/leave')
+async def leave_playback_sync(request: Request) -> Optional[dict[str, Any]]:
+    """``{id}``: that member leaves the group. The leader leaving hands
+    the group over to the next member (the frame then carries
+    ``handover``); the group ends below two members. Answers the group
+    as it stands, or ``null`` when it ended; the user's sockets get
+    ``{type: 'playback_sync', group, handover?}``."""
+
+    me = _me(request)
+    payload = await _json(request)
+    outcome = app_state.state.sync_groups.leave(
+        me.user_id,
+        str(payload.get('id') or ''),
+        app_state.state.now_playing,
+    )
+    await playback_sync.send_group(me.user_id, outcome.group, outcome.handover)
+    return outcome.group
+
+
+@router.post('/api/playback/sync/lead')
+async def lead_playback_sync(request: Request) -> Optional[dict[str, Any]]:
+    """``{id, take?}``: a member asks to become the leader. Granted - 200,
+    the group with that member leading, and a ``playback_sync`` frame
+    with ``handover`` - only when the leader relayed nothing for 4 s
+    while its last state said it was playing, or is no longer one of the
+    user's players; 409 otherwise. With ``take: true`` it is granted at
+    once, whatever the leader does (the device the user touches leads):
+    the frame has a ``handover`` (``reason: 'take'``), and the old leader
+    stays a member, now a follower. With
+    ``claim: true`` it is granted - leader and the
+    only member that sounds - only when the leader is a forgotten device
+    (paused for over 10 minutes, or gone), 409 otherwise. 404 for an id
+    outside the user's group."""
+
+    me = _me(request)
+    payload = await _json(request)
+    if payload.get('claim') is True:
+        ask = app_state.state.sync_groups.claim
+    elif payload.get('take') is True:
+        ask = app_state.state.sync_groups.take
+    else:
+        ask = app_state.state.sync_groups.lead
+    if payload.get('claim') is True or payload.get('take') is True:
+        await playback_sync.refresh_leader(me.user_id)
+    try:
+        outcome = ask(
+            me.user_id,
+            str(payload.get('id') or ''),
+            app_state.state.now_playing,
+        )
+    except UnknownPlayer as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LeaderStillThere as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await playback_sync.publish(me.user_id, outcome)
+    return outcome.group
+
+
+@router.post('/api/playback/sync/output')
+async def output_playback_sync(request: Request) -> Optional[dict[str, Any]]:
+    """``{ids: [member id, ...] | "all"}``: only those members of the
+    user's group sound, the others follow silently (shown, driven, muted).
+    The leader always sounds: when it isn't listed the first listed
+    member leads, and the frame carries a ``handover`` (``reason:
+    'output'``, the queue read again from the old leader) so the music
+    goes on there. 404 for an id outside the group (or no group), 400
+    for an empty list. Answers the group; the user's sockets get ``{type:
+    'playback_sync', group, handover?}``."""
+
+    me = _me(request)
+    payload = await _json(request)
+    ids = payload.get('ids')
+    if ids != 'all':
+        ids = (
+            [i for i in ids if isinstance(i, str)]
+            if isinstance(ids, list)
+            else []
+        )
+    await playback_sync.refresh_leader(me.user_id)
+    try:
+        outcome = app_state.state.sync_groups.set_output(
+            me.user_id, ids, app_state.state.now_playing
+        )
+    except UnknownPlayer as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NoOutput as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await playback_sync.publish(me.user_id, outcome)
+    return outcome.group
+
+
+@router.delete('/api/playback/sync')
+async def stop_playback_sync(request: Request) -> dict[str, Any]:
+    """Ends the user's group; their sockets get ``{type:
+    'playback_sync', group: null}``."""
+
+    me = _me(request)
+    app_state.state.sync_groups.end(me.user_id)
+    await playback_sync.send_group(me.user_id, None)
     return {'ok': True}

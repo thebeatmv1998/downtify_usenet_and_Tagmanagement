@@ -44,7 +44,7 @@ from downtify.auth.traffic import (
 )
 from downtify.core import paths
 from downtify.core.db import runtime as db_runtime
-from downtify.core.db.config import MARKER_NAME
+from downtify.core.db.config import MARKER_NAME, resolve_database_url
 from downtify.core.db.core import Database
 from downtify.core.mdns import Announcer, discovery_enabled
 from downtify.core.server_identity import ServerIdentity
@@ -54,15 +54,18 @@ from downtify.core.server_port import (
 )
 from downtify.core.startup_timing import StartupTimings
 from downtify.core.update_check import UpdateChecker, update_check_loop
+from downtify.discovery import artist_art_sharpen
 from downtify.discovery.discover import DiscoverStore
 from downtify.downloads.download_sources import DownloadSources
 from downtify.downloads.downloader import Downloader
 from downtify.downloads.file_providers import FileProviders
 from downtify.downloads.log import DownloadLog
-from downtify.downloads.music_video import MusicVideos
+from downtify.downloads.music_video import MusicVideos, probe
 from downtify.downloads.queue import PendingDownloads, queue_pause
 from downtify.integrations import notifications
+from downtify.integrations.listenbrainz import ListenBrainz
 from downtify.integrations.navidrome_index import NavidromeIndex
+from downtify.library.album_editions import AlbumEditions
 from downtify.library.catalog import (
     list_library_entries,
 )
@@ -80,9 +83,15 @@ from downtify.library.track_index import TrackIndex
 from downtify.library.track_owners import TrackOwners
 from downtify.library.trash import trash_from_env
 from downtify.library.usage import UsageSnapshots
+from downtify.library.user_folders import UserFolders
+from downtify.library.video_posters import VideoPosters
 from downtify.library.visibility import LibraryVisibility
+from downtify.maintenance import coordinator as coordinator_module
+from downtify.maintenance import focus as maintenance_focus
+from downtify.maintenance import gate as maintenance_gate
+from downtify.maintenance import slots as maintenance_slots
 from downtify.metadata import spotify_hashes
-from downtify.monitor import watch_reads
+from downtify.monitor import reconcile_log, watch_reads
 from downtify.monitor.core import (
     PlaylistMonitorDB,
     monitor_loop,
@@ -91,8 +100,12 @@ from downtify.monitor.core import (
 )
 from downtify.player.play_history import PlayHistory
 from downtify.player.podcasts import PodcastStore
-from downtify.player.stream import stream_cache_from_env
+from downtify.player.stream import (
+    stream_cache_from_env,
+    video_preview_cache_from_env,
+)
 from downtify.player.transcode import transcoder_from_env
+from downtify.playlists import cover_upgrade
 from downtify.playlists.batches import PlaylistBatchStore, ensure_batch_records
 from downtify.playlists.catalog import (
     ManualPlaylistOwners,
@@ -107,6 +120,7 @@ from downtify.playlists.spotify_cache import (
     PlaylistSpotifyCache,
     playlist_spotify_cache_loop,
 )
+from downtify.services import artists as artist_service
 from downtify.services import batches as batch_jobs
 from downtify.services import downloads as download_service
 from downtify.services import library as library_service
@@ -118,12 +132,16 @@ from downtify.services import usage as usage_service
 from downtify.sources import providers
 from downtify.sources.slskd_misses import SlskdMisses
 from downtify.sources.ytdlp import health as ytdlp_health
+from downtify.sources.ytdlp import runtime as ytdlp_runtime
 from downtify.sources.ytdlp.cookie_refresh import (
     bind_store as bind_cookie_store,
 )
 from downtify.sources.ytdlp.cookie_refresh import cookie_refresh_loop
 from downtify.sources.ytdlp.cookies import CookiesStore
 from downtify.sources.ytdlp.folder import YtdlpFolder
+from downtify.sources.ytdlp.update import (
+    DRAIN_SECONDS as YTDLP_DRAIN_SECONDS,
+)
 from downtify.sources.ytdlp.update import (
     YtdlpUpdater,
     version_key,
@@ -132,21 +150,27 @@ from downtify.sources.ytdlp.update import (
 from downtify.sources.ytdlp.update import (
     running_version as running_ytdlp_version,
 )
+from downtify.subsonic.credentials import SubsonicCredentials
+from downtify.subsonic.store import SubsonicStore
 from downtify.tagging.compilation import CompilationMarks
 from downtify.tagging.cover_cache import CoverArtCache
 from downtify.tagging.cover_thumbs import CoverThumbs
 from downtify.tagging.loudness import LoudnessAnalyzer
 from downtify.tagging.lyrics_cache import LyricsLookupCache
+from downtify.upgrade import youtube_upgrade
 from downtify.upgrade.deemix import DeemixLibraryUpgrade
 from downtify.upgrade.deemix_store import AudioReplacementStore
 from downtify.upgrade.hand_replaced import HandReplacedFiles
 from downtify.upgrade.runner import LibraryUpgradeRunner, UpgradeDeps
 from downtify.upgrade.store import LibraryUpgradeDB
+from downtify.upgrade.youtube_store import YoutubeUpgradeStore
 from downtify.web import routers
 from downtify.web.etag import JsonETagMiddleware
 from downtify.web.routes import acoustid as acoustid_routes
 from downtify.web.routes import aurral as aurral_routes
 from downtify.web.routes import backups as backup_routes
+from downtify.web.routes import listenbrainz as listenbrainz_routes
+from downtify.web.routes import maintenance as maintenance_routes
 from downtify.web.routes import navidrome_ratings as navidrome_ratings_routes
 from downtify.web.routes import notifications as notification_routes
 from downtify.web.routes import spotify_companion as spotify_companion_routes
@@ -177,15 +201,16 @@ def _use_ytdlp_folder(downloader: Downloader) -> None:
     downloader.ytdlp_folder = folder
 
 
-def _downtify_quiet() -> bool:
-    """Nothing is downloading and no long job runs: a restart (for a new
-    yt-dlp) interrupts nothing."""
-
-    if any(
-        job.get('status') in {'queued', 'downloading'}
+def _downloading() -> bool:
+    return any(
+        job.get('status') == 'downloading'
         for job in app_state.state.download_jobs.values()
-    ):
-        return False
+    )
+
+
+def _long_jobs_quiet() -> bool:
+    """No long job (library upgrade, Doctor, ratings, backup...) runs."""
+
     runner = app_state.state.upgrade_runner
     if runner is not None and runner.busy():
         return False
@@ -195,16 +220,45 @@ def _downtify_quiet() -> bool:
     )
 
 
+def _downtify_quiet() -> bool:
+    """Nothing is downloading and no long job runs: a restart (for a new
+    yt-dlp) interrupts nothing."""
+
+    if any(
+        job.get('status') in {'queued', 'downloading'}
+        for job in app_state.state.download_jobs.values()
+    ):
+        return False
+    return _long_jobs_quiet()
+
+
 def _ytdlp_updater() -> YtdlpUpdater:
     def cookies_file() -> Optional[str]:
         store = app_state.state.cookies_store
         path = store.active_path() if store is not None else None
         return str(path) if path else None
 
+    def restart_while_failing(waited: float) -> bool:
+        """YouTube downloads keep failing and a tested fix is ready: the
+        queue is saved and carries on after a restart, so only long jobs
+        hold it - and downloads still running get a few minutes."""
+
+        if not _long_jobs_quiet():
+            return False
+        return not _downloading() or waited >= YTDLP_DRAIN_SECONDS
+
+    def on_repaired() -> None:
+        # Watch songs that failed meanwhile are tried at the next check.
+        download_service.start_retry_waits_over('YouTube downloads repaired')
+
+    ytdlp_runtime.configure(paths.DATABASE_DIR)
     updater = YtdlpUpdater(
         paths.DATABASE_DIR,
         cookies_file=cookies_file,
         is_idle=_downtify_quiet,
+        is_failing=lambda: ytdlp_health.monitor.broken,
+        restart_while_failing=restart_while_failing,
+        on_repaired=on_repaired,
         restart=request_restart,
     )
 
@@ -215,15 +269,17 @@ def _ytdlp_updater() -> YtdlpUpdater:
             running_ytdlp_version()
         )
         if state['enabled']:
-            return 'Checking for a newer yt-dlp now. '
+            return 'Downtify is trying to repair it now. '
         if newer:
             return (
-                f'yt-dlp {latest} is out: turn on "Update yt-dlp by '
-                'itself" in Settings > Sources. '
+                f'Downtify is trying to repair it now. yt-dlp {latest} is '
+                'out: turn on "Update yt-dlp by itself" in Settings > '
+                'Sources so the repair can use it. '
             )
         return (
-            'Turn on "Update yt-dlp by itself" in Settings > Sources to '
-            'get fixes without waiting for a Downtify release. '
+            'Downtify is trying to repair it now. Turn on "Update yt-dlp '
+            'by itself" in Settings > Sources so the repair can also try '
+            'newer yt-dlp builds. '
         )
 
     ytdlp_health.monitor.version = running_ytdlp_version
@@ -253,10 +309,14 @@ def _spotify_id_for_library_file(stored_path: str) -> str:
 
 
 def _downloads_using_disk() -> bool:
-    """True while a queue job is writing audio (yt-dlp / ffmpeg)."""
+    """True while a queue job is writing audio (yt-dlp / ffmpeg), or may
+    start any moment. A held queue's waiting songs may wait for hours."""
 
+    busy = (
+        {'downloading'} if queue_pause.blocked else {'queued', 'downloading'}
+    )
     return any(
-        str(job.get('status') or '') in {'queued', 'downloading'}
+        str(job.get('status') or '') in busy
         for job in app_state.state.download_jobs.values()
     )
 
@@ -310,10 +370,28 @@ def _open_library_stores(
     # Each account's plays, for its Stats page
     # (downtify/player/play_history.py).
     app_state.state.play_history = PlayHistory(library_db)
+    # Each account's plays, sent on to its ListenBrainz profile
+    # (downtify/integrations/listenbrainz.py).
+    if app_state.state.listenbrainz is not None:
+        app_state.state.listenbrainz.stop()
+    app_state.state.listenbrainz = ListenBrainz(
+        paths.DATABASE_DIR / 'listenbrainz.json', version=__version__
+    )
+    app_state.state.listenbrainz.start()
+    app_state.state.play_history.listeners.append(
+        app_state.state.listenbrainz.note_play
+    )
+    # Stars, ratings and play queues of Subsonic apps
+    # (downtify/subsonic/store.py).
+    app_state.state.subsonic = SubsonicStore(library_db)
     app_state.state.playlist_hidden = PlaylistHiddenSongs(library_db)
     app_state.state.file_providers = FileProviders(library_db)
     app_state.state.download_log = DownloadLog(library_db)
     app_state.state.slskd_misses = SlskdMisses(library_db)
+    # The editions found per library album (Complete album, the Doctor's
+    # Incomplete albums; downtify/library/album_editions.py).
+    app_state.state.album_editions = AlbumEditions(library_db)
+    app_state.state.youtube_upgrade = YoutubeUpgradeStore(library_db)
     app_state.state.usage_snapshots = UsageSnapshots(library_db)
     app_state.state.external_playlist_imports = ExternalPlaylistImports(
         library_db
@@ -328,6 +406,7 @@ def _open_library_stores(
         queue_pause.pause()
     else:
         queue_pause.resume()
+    maintenance_focus.focus.restore()
     # Before any watch check: how long failing songs still wait, and
     # whether an update starts those waits over (downtify/monitor/retry_backoff.py).
     download_service.load_retry_waits()
@@ -337,8 +416,14 @@ def _open_library_stores(
     app_state.state.track_owners = TrackOwners(library_db)
     # Each song's music video (downtify/downloads/music_video.py, issue #680).
     app_state.state.music_videos = MusicVideos(library_db)
+    # Their posters, for the Library's Videos tab.
+    app_state.state.video_posters = VideoPosters(
+        paths.DATABASE_DIR / 'video_posters', probe=probe
+    )
     # Per-user storage quotas (downtify/auth/storage_quota.py).
     app_state.state.storage_quotas = StorageQuotas(library_db)
+    # Each account's own folder (downtify/library/user_folders.py).
+    app_state.state.user_folders = UserFolders(library_db)
     app_state.state.library_visibility = LibraryVisibility(library_db)
     app_state.state.traffic = TrafficCounters(library_db)
     # Albums an admin marked (or unmarked) as Various Artists by hand.
@@ -380,6 +465,10 @@ def _open_library_stores(
     app_state.state.library_sync = LibrarySync(library_db)
     app_state.state.transcoder = transcoder_from_env(paths.DATABASE_DIR)
     app_state.state.stream_cache = stream_cache_from_env(paths.DATABASE_DIR)
+    # Music video previews on the search page (issue #680).
+    app_state.state.video_preview_cache = video_preview_cache_from_env(
+        paths.DATABASE_DIR
+    )
     app_state.state.cover_thumbs = CoverThumbs(
         paths.DATABASE_DIR / 'cover_thumbs'
     )
@@ -524,16 +613,16 @@ def _warn_if_migrated_to_sqlite() -> None:
     """Warn when the server runs on SQLite although the data was migrated
     to PostgreSQL: the SQLite files are then stale."""
 
-    if (os.getenv('DATABASE_URL') or '').strip():
+    if resolve_database_url():
         return
     data_dir = Path(os.getenv('DATABASE_DIR') or '/data')
     if not (data_dir / MARKER_NAME).exists():
         return
     logger.warning(
-        'This data was migrated to PostgreSQL ({} exists), but DATABASE_URL '
-        'is not set, so the server is using the SQLite files in {}, which '
-        'may be stale. To go back to the migrated data, set DATABASE_URL to '
-        'the PostgreSQL URL.',
+        'This data was migrated to PostgreSQL ({} exists), but no PostgreSQL '
+        'connection is set (DATABASE_URL or POSTGRES_HOST), so the server is '
+        'using the SQLite files in {}, which may be stale. To go back to the '
+        'migrated data, set DATABASE_URL to the PostgreSQL URL.',
         MARKER_NAME,
         data_dir,
     )
@@ -556,9 +645,16 @@ def build_app() -> FastAPI:
                 app_state.state.settings.get('max_parallel_downloads', 3)
             )
         )
+        app_state.state.maintenance_semaphore = maintenance_slots.build(
+            app_state.state.settings
+        )
         db_path = db_runtime.db_target('monitor', paths.DATABASE_DIR)
         with timings.step('opening the watch database'):
             app_state.state.monitor_db = PlaylistMonitorDB(db_path)
+        # What the hourly sweep of downloaded songs forgot, or held
+        # back (downtify/monitor/reconcile_log.py), kept across
+        # restarts. Before the sweep starts, or its first result is lost.
+        reconcile_log.configure(paths.DATABASE_DIR / reconcile_log.FILE_NAME)
         app_state.state.downloader.download_policy = (
             app_state.state.monitor_db.download_policy
         )
@@ -570,6 +666,11 @@ def build_app() -> FastAPI:
             app_state.spawn_task(
                 trash_routes.watch_trash(), name='library-trash-events'
             )
+        # Songs that left a ListenBrainz discovery watch, hourly
+        # (downtify/services/discovery_cleanup.py).
+        app_state.spawn_task(
+            listenbrainz_routes.run_cleanup_loop(), name='discovery-cleanup'
+        )
         # First start with per-user libraries: every file on disk
         # becomes the migration user's (plus their likes, playlists,
         # batches, shows, watches and history). Later arrivals record
@@ -666,6 +767,27 @@ def build_app() -> FastAPI:
         app_state.spawn_task(
             usage_service.disk_guard_loop(), name='disk-guard-loop'
         )
+        # Heavy library jobs take turns under a memory budget
+        # (downtify/maintenance/coordinator.py).
+        try:
+            maintenance_routes.configure()
+        except Exception:
+            logger.exception('Maintenance: could not start the coordinator')
+            # No job can run, so downloads must not wait for one.
+            await maintenance_focus.focus.turn_off('unavailable')
+        app_state.spawn_task(
+            maintenance_routes.maintenance_loop(), name='maintenance-loop'
+        )
+        # Saved artist photos/banners swapped for sharper copies once a
+        # day (downtify/discovery/artist_art_sharpen.py).
+        app_state.spawn_task(
+            artist_art_sharpen.sharpen_loop(
+                artist_service.artist_profile_download_dir,
+                app_state.state.settings,
+                artist_service.artist_image_kinds_to_save,
+            ),
+            name='artist-art-sharpen',
+        )
         # Automatic backups (Settings > Server > Backups).
         app_state.spawn_task(
             backup_routes.schedule_loop(), name='backup-schedule'
@@ -684,6 +806,12 @@ def build_app() -> FastAPI:
         app_state.spawn_task(
             navidrome_ratings_routes.schedule_loop(),
             name='ratings-schedule-loop',
+        )
+        # Upgrade YouTube downloads: the nightly run, when it is on
+        # (downtify/upgrade/youtube_upgrade.py).
+        app_state.spawn_task(
+            youtube_upgrade.youtube_upgrade_nightly_loop(),
+            name='youtube-upgrade-nightly',
         )
         # "Found on this network" in the apps (downtify/core/mdns.py).
         if discovery_enabled() and app_state.state.identity is not None:
@@ -723,6 +851,13 @@ def build_app() -> FastAPI:
                 await download_service.restore_download_queue()
         except Exception:
             logger.exception('Download queue: could not restore')
+        # Likewise a YouTube upgrade run the restart cut off: after the
+        # queue, so it sees the restored downloads (and pause) and waits.
+        try:
+            with timings.step('YouTube upgrade resume'):
+                youtube_upgrade.resume_after_restart()
+        except Exception:
+            logger.exception('YouTube upgrade: could not resume')
         timings.log_ready()
 
         # Only after the server is ready: these scan the whole library or
@@ -736,6 +871,9 @@ def build_app() -> FastAPI:
         ).start()
         yield
 
+        # A later app in the same process starts clean.
+        coordinator_module.coordinator = None
+        maintenance_gate.set_loop(None)
         if app_state.state.discovery is not None:
             await app_state.state.discovery.stop()
             app_state.state.discovery = None
@@ -762,6 +900,10 @@ def build_app() -> FastAPI:
     # Where this server listens (downtify/core/server_port.py), for Settings.
     app_state.state.listen = LISTEN
     app_state.state.auth = open_auth_store()
+    # Subsonic app passwords (downtify/subsonic/credentials.py).
+    app_state.state.subsonic_credentials = SubsonicCredentials(
+        app_state.state.auth, paths.DATABASE_DIR / '.subsonic_secret'
+    )
     oidc_config = OIDCConfig.from_env()
     app_state.state.local_login_enabled = local_login_enabled_from_env()
     if (
@@ -829,6 +971,10 @@ def build_app() -> FastAPI:
     # Spotify query codes learnt from its player after it changed them
     # (downtify/metadata/spotify_hashes.py), kept across restarts.
     spotify_hashes.configure(paths.DATABASE_DIR / spotify_hashes.FILE_NAME)
+    # Which picture and size each saved playlist picture is
+    # (downtify/playlists/cover_upgrade.py), so a smaller copy of the
+    # same picture never replaces it.
+    cover_upgrade.configure(paths.DATABASE_DIR)
 
     cookies_store = CookiesStore(paths.DATABASE_DIR / 'cookies.txt')
     app_state.state.cookies_store = cookies_store
@@ -921,6 +1067,9 @@ def build_app() -> FastAPI:
             )
         )
     )
+    from downtify.radio_routes import router as radio_router  # noqa: PLC0415
+
+    app.include_router(radio_router)
     for api_router in routers.ROUTERS:
         app.include_router(api_router)
 

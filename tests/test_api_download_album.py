@@ -247,7 +247,9 @@ def test_album_batch_marks_songs_for_one_usenet_release(monkeypatch):
     ]
 
     asyncio.run(
-        batch_jobs.submit_playlist_batch(songs, '', generate_m3u=False, as_album=True)
+        batch_jobs.submit_playlist_batch(
+            songs, '', generate_m3u=False, as_album=True
+        )
     )
 
     assert registered[0]['_usenet_prefer_album'] is True
@@ -294,7 +296,9 @@ def test_playlist_batch_reuses_an_album_only_when_it_recurs(monkeypatch):
     ]
 
     asyncio.run(
-        batch_jobs.submit_playlist_batch(songs, '', generate_m3u=False, as_album=False)
+        batch_jobs.submit_playlist_batch(
+            songs, '', generate_m3u=False, as_album=False
+        )
     )
 
     assert registered[0]['_usenet_prefer_album'] is True

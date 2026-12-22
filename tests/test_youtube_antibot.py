@@ -295,7 +295,8 @@ def test_plugin_warnings_are_quiet_without_a_provider(monkeypatch):
     monkeypatch.delenv('DOWNTIFY_YT_POT_PROVIDER', raising=False)
     emitted: list[str] = []
     monkeypatch.setattr(
-        'downtify.downloads.downloader.logger.warning', lambda m, *a, **k: emitted.append(str(m))
+        'downtify.downloads.downloader.logger.warning',
+        lambda m, *a, **k: emitted.append(str(m)),
     )
     _YtdlpLogger.warning(
         'No base_url provided, defaulting to http://127.0.0.1:4416'
@@ -337,9 +338,7 @@ def test_verbose_flag_enables_ytdlp_debug_output(monkeypatch):
         @staticmethod
         def info(msg, *a, **k):
             # loguru passes the template plus format args separately.
-            emitted.append(
-                str(msg).format(*a) if a else str(msg)
-            )
+            emitted.append(str(msg).format(*a) if a else str(msg))
 
         warning = info
         error = info

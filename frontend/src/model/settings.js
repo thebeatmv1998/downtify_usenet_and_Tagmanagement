@@ -90,6 +90,7 @@ const settings = ref({
   sync_navidrome: true,
   allow_playlist_sharing: true,
   per_user_library: false,
+  user_folders: false,
   discover_navidrome_plays: false,
   navidrome: {
     enabled: false,
@@ -118,7 +119,9 @@ const settings = ref({
   organize_by_album: true,
   match_folder_case: true,
   max_parallel_downloads: 3,
+  maintenance_download_slots: 0,
   min_free_space_gb: 5,
+  memory_budget_gb: 0,
   download_delay_seconds: 0,
   max_track_duration_seconds: 600,
   external_sync_delay_seconds: 0,
@@ -134,6 +137,8 @@ const settings = ref({
   write_replaygain: false,
   acoustid_enabled: false,
   aurral_enabled: false,
+  subsonic_enabled: true,
+  subsonic_online_search: true,
   avoid_formats: [],
   verify_downloaded_audio: true,
   search_albums: true,
@@ -420,9 +425,33 @@ async function saveSettings() {
   }
 }
 
+/**
+ * Save only the Deezer ratings options (the Maintenance page edits them
+ * on their own). The settings page keeps its other unsaved edits: the
+ * confirmed copy changes for these options only.
+ */
+async function saveRatingsOptions() {
+  const res = await API.setSettings({
+    navidrome_ratings: settings.value.navidrome_ratings,
+  })
+  const confirmed = {
+    ...settings.value.navidrome_ratings,
+    ...(res.data?.navidrome_ratings || {}),
+  }
+  settings.value.navidrome_ratings = confirmed
+  try {
+    const last = JSON.parse(saved.value || '{}')
+    last.navidrome_ratings = { ...(last.navidrome_ratings || {}), ...confirmed }
+    saved.value = JSON.stringify(last)
+  } catch {
+    saved.value = snapshot()
+  }
+}
+
 export function useSettingsManager() {
   return {
     saveSettings,
+    saveRatingsOptions,
     reset,
     rememberExternalFolders,
     settings,

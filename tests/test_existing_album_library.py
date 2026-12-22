@@ -149,7 +149,9 @@ def test_api_marks_existing_youtube_song_done_without_invoking_downloader(
     async def broadcast(*args):
         pass
 
-    monkeypatch.setattr(app_state.state.connections, 'broadcast_job', broadcast)
+    monkeypatch.setattr(
+        app_state.state.connections, 'broadcast_job', broadcast
+    )
     assert (
         asyncio.run(download_service.run_download(song(), 'youtube-id'))
         == 'Import/audio.mp3'
@@ -188,14 +190,20 @@ def test_complete_album_batch_reuses_existing_imports_without_provider_calls(
     async def broadcast(*args):
         pass
 
-    monkeypatch.setattr(app_state.state.connections, 'broadcast_job', broadcast)
+    monkeypatch.setattr(
+        app_state.state.connections, 'broadcast_job', broadcast
+    )
     songs = [
         {**song(title), 'song_id': title} for title in ['First', 'Second']
     ]
-    ids = [download_service.register_job(track, status='queued') for track in songs]
+    ids = [
+        download_service.register_job(track, status='queued')
+        for track in songs
+    ]
     asyncio.run(batch_jobs.process_batch(songs, ids, '', False, as_album=True))
     assert all(
-        app_state.state.download_jobs[job_id]['status'] == 'done' for job_id in ids
+        app_state.state.download_jobs[job_id]['status'] == 'done'
+        for job_id in ids
     )
 
 
@@ -211,14 +219,22 @@ def test_existing_songs_are_done_while_missing_songs_remain_waiting(
     async def broadcast(users, message):
         messages.append(message)
 
-    monkeypatch.setattr(app_state.state.connections, 'broadcast_job', broadcast)
+    monkeypatch.setattr(
+        app_state.state.connections, 'broadcast_job', broadcast
+    )
     tracks = [
         {**song(title), 'song_id': title} for title in ['Existing', 'Missing']
     ]
-    ids = [download_service.register_job(track, status='queued') for track in tracks]
+    ids = [
+        download_service.register_job(track, status='queued')
+        for track in tracks
+    ]
     asyncio.run(download_service.mark_existing_queue_jobs(tracks, ids))
     assert app_state.state.download_jobs[ids[0]]['status'] == 'done'
     assert app_state.state.download_jobs[ids[0]]['progress'] == 100
-    assert app_state.state.download_jobs[ids[0]]['filename'] == 'Import/existing.mp3'
+    assert (
+        app_state.state.download_jobs[ids[0]]['filename']
+        == 'Import/existing.mp3'
+    )
     assert app_state.state.download_jobs[ids[1]]['status'] == 'queued'
     assert [message['status'] for message in messages] == ['done']

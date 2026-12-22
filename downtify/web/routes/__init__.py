@@ -30,7 +30,19 @@ Endpoints served by the other routers of this package:
   /api/me/preferences``, ``POST /api/me/sign-out-everywhere`` (your
   account), ``GET|POST /api/users``, ``PATCH|DELETE /api/users/{id}``
   (admins), ``GET /api/activity``, ``GET /api/activity/now`` (admins) and
-  ``POST /api/activity/playback`` (players report what they play) - see
+  ``POST /api/activity/playback`` (players report what they play, with
+  their queue), ``GET /api/playback/sessions`` (the signed-in user's own
+  players, for "Continue here") and ``POST /api/playback/transfer``
+  (``{id}``: tells that player, over the WebSocket, that another device
+  took over) and ``POST /api/playback/command`` (``{id, action,
+  position?, queue?}``: drives one of the user's own players over the
+  WebSocket; every playback report reaches the user's sockets as a
+  ``playback_state`` frame), ``GET|POST|DELETE /api/playback/sync``
+  (``{leader, members}``: the user's players play in sync; frames
+  ``playback_sync``, and over ``WS /api/ws`` ``clock_ping`` /
+  ``clock_pong`` and the leader's ``sync_state``) and ``POST
+  /api/playback/sync/leave`` / ``/lead`` (``{id}``: the leader goes, the
+  next member takes over; ``playback_sync`` then carries ``handover``) - see
   ``downtify/web/routes/accounts.py``
 * ``GET  /api/me/storage`` (your storage quota: ``{used, limit,
   remaining, unlimited, exceeded, source, own}``), ``GET
@@ -45,12 +57,27 @@ Endpoints served by the other routers of this package:
   ``?tz=`` its UTC offset in minutes: ``{days, from, to, unit,
   tracked_since, listening, downloads, series}`` - top artists, albums,
   songs and genres from its play history, what it downloaded, and both
-  per day, week or month), ``POST /api/stats/listens`` (a streamed song
+  per day, week or month - and ``years``, the years it has plays in),
+  ``GET /api/stats/year`` (**Your year in music**: ``?year=&tz=`` -
+  ``{year, from, to, years, since, totals, top_artists, top_songs,
+  top_albums, genres, months, busiest_day, first_song, new_artists,
+  streak}``), ``POST /api/stats/listens`` (a streamed song
   that isn't in the library played long enough - body ``{artist, title,
   album, duration, genre, played_at, play_id}``; play history only,
   Discover isn't told) and ``DELETE /api/stats/listens`` (clear the
   account's play history; Discover's listens stay) - see
   ``downtify/web/routes/stats.py``
+* ``GET|PATCH /api/me/listenbrainz`` (your own plays sent to your
+  ListenBrainz profile: ``{enabled, navidrome_sends, token_set,
+  token_hint, server, user_name, refused, sending, sent, last_sent,
+  last_error, pending}``; PATCH ``{enabled, navidrome_sends}``) and
+  ``PUT /api/me/listenbrainz/token`` (``{token, server}``, checked with
+  ListenBrainz first; ``''`` removes it), ``GET
+  /api/me/listenbrainz/discovery`` (the weekly playlists ListenBrainz
+  makes for you and their watches) and ``PATCH
+  /api/me/listenbrainz/discovery/{watch_id}`` (``{mode, weeks}``: what
+  happens to songs that leave one) - see
+  ``downtify/web/routes/listenbrainz.py``
 * ``/api/v1/...``: the apps' API, by track id - ``GET /api/v1/library``
   (``?since=`` change feed), ``GET /api/v1/tracks/{id}`` (and
   ``/stream``, ``/cover``, ``/lyrics``), ``GET|POST|DELETE
@@ -60,4 +87,9 @@ Endpoints served by the other routers of this package:
   ``GET /api/v1/usernames``, ``GET|PUT /api/v1/likes`` and
   ``POST /api/v1/sign`` - see
   ``downtify/web/routes/mobile.py`` and ``docs/mobile-client-contract.md``
+* ``GET|POST /rest/<method>[.view]``: the Subsonic API for Subsonic and
+  OpenSubsonic apps (signed in with an app password), and ``GET|POST
+  /api/auth/subsonic`` (what an app needs; ``{name}`` makes an app
+  password, shown once: ``{device, username, password}``) - see
+  ``downtify/web/routes/subsonic.py`` and ``docs/features/subsonic.md``
 """

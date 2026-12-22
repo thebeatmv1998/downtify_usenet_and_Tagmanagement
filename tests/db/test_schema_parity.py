@@ -29,12 +29,14 @@ from downtify.core.db.migrations.runner import run_migrations
 from downtify.discovery.discover import DiscoverStore
 from downtify.doctor.audio import AudioHashCache
 from downtify.doctor.duplicate_merge import KeptApart
+from downtify.doctor.incomplete_albums import IgnoredAlbums
 from downtify.downloads.download_sources import DownloadSources
 from downtify.downloads.file_providers import FileProviders
 from downtify.downloads.log import DownloadLog
 from downtify.downloads.music_video import MusicVideos
 from downtify.downloads.queue import PendingDownloads
 from downtify.integrations.navidrome_index import NavidromeIndex
+from downtify.library.album_editions import AlbumEditions
 from downtify.library.listing_store import LibraryListingStore
 from downtify.library.metadata_cache import LibraryMetadataCache
 from downtify.library.sync import LibrarySync
@@ -42,6 +44,7 @@ from downtify.library.track_index import TrackIndex
 from downtify.library.track_owners import TrackOwners
 from downtify.library.trash import LibraryTrash, TrashRoot
 from downtify.library.usage import UsageSnapshots
+from downtify.library.user_folders import UserFolders
 from downtify.library.visibility import LibraryVisibility
 from downtify.monitor.core import PlaylistMonitorDB
 from downtify.player.play_history import PlayHistory
@@ -55,12 +58,14 @@ from downtify.playlists.saved_links import SavedLinks
 from downtify.playlists.shares import PlaylistShares
 from downtify.playlists.spotify_cache import PlaylistSpotifyCache
 from downtify.sources.slskd_misses import SlskdMisses
+from downtify.subsonic.store import SubsonicStore
 from downtify.tagging.compilation import CompilationMarks
 from downtify.tagging.loudness import LoudnessAnalyzer
 from downtify.tagging.lyrics_cache import LyricsLookupCache
 from downtify.upgrade.deemix_store import AudioReplacementStore
 from downtify.upgrade.hand_replaced import HandReplacedFiles
 from downtify.upgrade.store import LibraryUpgradeDB
+from downtify.upgrade.youtube_store import YoutubeUpgradeStore
 
 _URL_ENV = 'TEST_DATABASE_URL'
 _MIGRATION_TABLE = 'schema_migrations'
@@ -94,6 +99,7 @@ _LIBRARY_STORES: tuple[Callable[[Path], Any], ...] = (
     LikedTracks,
     TrackOwners,
     StorageQuotas,
+    UserFolders,
     MusicVideos,
     LibraryVisibility,
     CompilationMarks,
@@ -101,8 +107,11 @@ _LIBRARY_STORES: tuple[Callable[[Path], Any], ...] = (
     LibrarySync,
     DiscoverStore,
     PlayHistory,
+    SubsonicStore,
+    AlbumEditions,
     LibraryUpgradeDB,
     AudioReplacementStore,
+    YoutubeUpgradeStore,
 )
 
 
@@ -137,6 +146,7 @@ def _build_sqlite(root: Path) -> dict[str, Path]:
     ActivityLog(activity)
     AudioHashCache(audio)
     KeptApart(kept)
+    IgnoredAlbums(kept)
 
     return {
         'downtify_library.db': library,

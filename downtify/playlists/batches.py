@@ -8,15 +8,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from loguru import logger
+
 from downtify.core.db.config import Dialect
 from downtify.core.db.core import Database, as_database
 from downtify.core.db.dialect import insert_returning_id
+from downtify.library import user_folders
 from downtify.library.cache_keys import file_content_key
 from downtify.library.paths import (
     locate_library_file,
     slskd_dir_from_downloader,
 )
 from downtify.library.track_index import (
+    is_spotify_id,
     normalize_spotify_track_id,
     resolve_existing_download,
 )
@@ -187,7 +191,13 @@ class PlaylistBatchStore:
                 'ORDER BY b.started_at DESC',
                 args,
             ).fetchall()
-        return [_row_to_dict(row) for row in rows]
+        # Only Spotify playlists are tracked: rows an older version made
+        # from a YouTube Music watch's channel id are left out.
+        return [
+            _row_to_dict(row)
+            for row in rows
+            if is_spotify_id(row['spotify_playlist_id'])
+        ]
 
     def list_open_batches(
         self, user_id: Optional[int] = None
@@ -233,6 +243,36 @@ class PlaylistBatchStore:
             )
             return cur.rowcount
 
+    def drop_foreign_batches(self) -> int:
+        """Delete the rows whose id is not a Spotify playlist's.
+
+        Older versions registered every catalog playlist with a source
+        id as a Spotify batch, YouTube Music artist watches (``UC...``
+        channel ids) included: the Library listed them as empty
+        "0 of 1" playlists linking to a Spotify page that does not
+        exist. Returns how many rows went.
+        """
+
+        with self._connect() as conn:
+            ids = [
+                str(row['spotify_playlist_id'])
+                for row in conn.execute(
+                    'SELECT DISTINCT spotify_playlist_id FROM playlist_batches'
+                ).fetchall()
+            ]
+        removed = 0
+        for sid in ids:
+            if is_spotify_id(sid):
+                continue
+            with self._connect() as conn:
+                cur = conn.execute(
+                    'DELETE FROM playlist_batches WHERE spotify_playlist_id '
+                    '= ?',
+                    (sid,),
+                )
+            removed += int(cur.rowcount or 0)
+        return removed
+
     def delete_for_spotify_playlist(
         self, spotify_playlist_id: str, user_id: Optional[int] = None
     ) -> int:
@@ -261,13 +301,24 @@ def ensure_batch_records(
     store: PlaylistBatchStore,
     playlists: list[dict[str, Any]],
 ) -> int:
-    """Register batch rows for known Spotify playlists not yet tracked."""
+    """Register batch rows for known Spotify playlists not yet tracked.
 
+    Rows an older version made for other sources go first (see
+    :meth:`PlaylistBatchStore.drop_foreign_batches`), and an id that is
+    not a Spotify playlist's is never registered.
+    """
+
+    dropped = store.drop_foreign_batches()
+    if dropped:
+        logger.info(
+            'Playlist batches: removed {} row(s) of non-Spotify sources',
+            dropped,
+        )
     existing = {b['spotify_playlist_id'] for b in store.list_latest_batches()}
     created = 0
     for row in playlists:
         sid = str(row.get('spotify_id') or '').strip()
-        if not sid or sid in existing:
+        if not is_spotify_id(sid) or sid in existing:
             continue
         name = str(row.get('name') or sid).strip() or sid
         url = str(row.get('url') or f'https://open.spotify.com/playlist/{sid}')
@@ -383,19 +434,24 @@ def _file_on_disk(
     subdir: Optional[str],
     catalog_filenames: Optional[dict[str, str]],
 ) -> Optional[str]:
-    """The library file holding *track*, checked on disk."""
+    """The library file holding *track*, checked on disk - only one in
+    the account's own folder when *track* names one (issue #695)."""
 
+    own = user_folders.song_folder(track)
     hit = resolve_existing_download(
         downloader,
         track,
         subdir=subdir,
-        track_index=track_index,
+        # The index knows one copy, maybe someone else's.
+        track_index=None if own else track_index,
     )
     if hit:
         return hit[0]
     tid = normalize_spotify_track_id(track)
     if tid and catalog_filenames:
         candidate = str(catalog_filenames.get(tid) or '').strip()
+        if own and not user_folders.in_folder(candidate, own):
+            return None
         if candidate and locate_library_file(
             candidate,
             Path(downloader.download_dir),
@@ -417,7 +473,10 @@ def _file_in_snapshot(
     :func:`_file_on_disk` (index, expected name, catalog), in memory."""
 
     tid = normalize_spotify_track_id(track)
+    own = user_folders.song_folder(track)
     canonical = snapshot.track_files.get(tid) if tid else None
+    if own and not user_folders.in_folder(canonical, own):
+        canonical = None
     if canonical and snapshot.has(canonical):
         return canonical
     found = snapshot.file_for_stem(
@@ -428,6 +487,8 @@ def _file_in_snapshot(
         return found
     if tid and catalog_filenames:
         candidate = str(catalog_filenames.get(tid) or '').strip()
+        if own and not user_folders.in_folder(candidate, own):
+            return None
         if candidate and snapshot.has(candidate):
             return candidate
     return None
@@ -442,6 +503,7 @@ def split_tracks_by_library(
     catalog_filenames: Optional[dict[str, str]] = None,
     owned_keys: Optional[Collection[str]] = None,
     snapshot: Optional[LibrarySnapshot] = None,
+    folder: Optional[str] = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Return ``(downloaded_count, missing_tracks)`` for *tracks*.
 
@@ -453,6 +515,9 @@ def split_tracks_by_library(
     - no file system access and no track index writes, for summaries
     that check every tracked playlist at once. It may lag the disk by a
     listing refresh; callers that act on the result check the disk.
+
+    With *folder* (the account's own, issue #695): only files in it
+    count - a copy in someone else's folder is still missing for them.
     """
 
     download_dir = Path(downloader.download_dir)
@@ -463,9 +528,10 @@ def split_tracks_by_library(
     for track in tracks:
         if not track.get('song_id') and not normalize_spotify_track_id(track):
             continue
+        checked = user_folders.with_folder(track, folder)
         if snapshot is not None:
             filename = _file_in_snapshot(
-                track,
+                checked,
                 snapshot,
                 downloader=downloader,
                 subdir=subdir,
@@ -473,7 +539,7 @@ def split_tracks_by_library(
             )
         else:
             filename = _file_on_disk(
-                track,
+                checked,
                 downloader=downloader,
                 track_index=track_index,
                 subdir=subdir,

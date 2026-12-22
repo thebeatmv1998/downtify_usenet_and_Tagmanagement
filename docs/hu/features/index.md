@@ -37,10 +37,12 @@ Minden, amit a Downtify tud, területenként csoportosítva, ahogy az oldalsávo
 | [Dalok felismerése hang alapján](acoustid.md) | Ismerd fel a régebbi fájlokat a hangjuk alapján az AcoustID-vel (opcionális), és add hozzá az ISRC-t biztos egyezésnél |
 | [Hang cseréje](replace-audio.md) | Rossz dal vagy verzió? Válaszd ki a helyeset a YouTube Musicon vagy a YouTube-on; a fájl megtartja nevét, címkéit és lejátszási listáit |
 | [Alacsony bitráta jelentés](low-bitrate-report.md) | Listázd a 256 kbps alatti fájlokat, és cseréld le mindegyiket a jóváhagyásod után egy jobb Soulseek-másolatra; a régi fájl a zenei kukába kerül |
+| [YouTube-letöltések feljavítása](youtube-upgrade.md) | A YouTube-ról jött dalok valójában kb. 128–160 kbps-osak, MP3 320-ként mentve is: keresd meg őket, és cseréld le automatikusan valódi Soulseek-másolatokra; a régi fájlok a zenekukába kerülnek |
 | [Előadó fotója, bannere és bemutatkozása](artist-images.md) | Válassz valódi fotót és bannert egy előadóhoz a YouTube Musicból, Deezerről, Spotifyról vagy saját feltöltésből, és kérd le a bemutatkozását, származását és hivatkozásait az Apple Musicról és a Deezerről, automatikusan vagy kérésre |
 | [Tárhely és használat](storage-usage.md) | Nézd meg, mekkora a könyvtár és milyen gyorsan nő, melyik része melyik forrásból jött, hogyan végződtek a letöltések, és mennyi helyet foglalnak az ismétlődések, az slskd-másolatok és a maradékok |
 | [Zenekuka](music-trash.md) | Opcionális: az eltávolított dalok 30 napig egy kukában várnak, és a kedveléseikkel és lejátszási listáikkal együtt visszaállíthatók |
 | [Doktor](doctor.md) | Keresd meg, mit hagytak hátra a régebbi verziók, például a Soulseek-letöltések második példányait vagy a duplikált Navidrome-listákat, és javítsd ki, ami biztonságos |
+| [Karbantartás](maintenance.md) | A nagy könyvtári feladatok egy helyen, memóriakeretben egymás után futtatva, és javasolt memóriakorlát a konténernek |
 
 ## Címkék és fájlok
 
@@ -75,6 +77,8 @@ Minden, amit a Downtify tud, területenként csoportosítva, ahogy az oldalsávo
 | [Statisztika](stats.md) | A legtöbbet hallgatott előadóid, albumaid, dalaid és műfajaid, a hallgatási időd és amit letöltöttél – hetente, havonta vagy évente |
 | [Podcastok](podcasts.md) | Iratkozz fel egy műsorra RSS-csatornával, Spotify-hivatkozással vagy névvel; az új epizódok maguktól letöltődnek és címkézést kapnak |
 | [Mobilalkalmazások](mobile-apps.md) | Jelentkezz be az Android- és iOS-alkalmazásokból, vagy párosítsd őket QR-kóddal, és streameld nekik a könyvtárat (eredeti vagy átkódolt) |
+| [Subsonic-alkalmazások](subsonic.md) | Hallgasd a könyvtárat Symfoniumban, Feishinben, DSubban és más Subsonic-alkalmazásokban, amelyek a még meg nem lévő YouTube Music-dalokat is megtalálják és lejátsszák |
+| [ListenBrainz](listenbrainz.md) | Küldd el a Downtifyban, az alkalmazásaiban és a Subsonic-alkalmazásokban hallgatott dalokat a saját ListenBrainz-profilodba |
 | [Telepítés alkalmazásként](pwa.md) | Tedd ki a Downtifyt a telefon kezdőképernyőjére, ahol teljes képernyőn nyílik meg, mint egy natív alkalmazás |
 
 ## Források és integrációk
@@ -94,6 +98,7 @@ Minden, amit a Downtify tud, területenként csoportosítva, ahogy az oldalsávo
 | [Felhasználók és bejelentkezés](users.md) | Bejelentkezés felhasználónévvel és jelszóval (`admin` / `downtify` új szerveren), adminisztrátori és normál felhasználói fiókok, felhasználónkénti beállítások és tevékenységnapló a bejelentkezésekről és arról, ki mit hallgat |
 | [Szerverbeállítások](server.md) | A port, amelyen a Downtify figyel, a Beállításokból módosítható (adminisztrátorok), kívánság szerint azonnali újraindítással |
 | [Biztonsági mentések](backups.md) | Mentsd el a beállításokat, a figyeléseket és a dalok listáját ütemezve vagy kérésre, hogy egy elveszett lemez után vagy egy új szerveren visszaállíthasd őket |
+| [Diagnosztika exportálása](diagnostics.md) | Egy szövegfájl a verzióval, a beállításokkal és a legutóbbi naplókkal, titkok nélkül, GitHub-issue-hoz vagy AI-csevegéshez |
 | [Értesítések](notifications.md) | Üzenetek a hosszú feladatokról (Doktor, könyvtárfrissítés, értékelések, mentések) és a letöltésekről Discordon, ntfy-on, Gotifyon vagy webhookon, Discord parancsokkal, mint a `/status` |
 | [Csak könyvtár mód](library-only.md) | Korlátozz minden fiókot és alkalmazást a könyvtárban már meglévő zenére: nincs külső keresés, stream vagy letöltés |
 | [Kimenő proxy](outbound-proxy.md) | Küldd a Downtify kimenő forgalmát egy HTTP-, HTTPS- vagy SOCKS5-proxyn keresztül |

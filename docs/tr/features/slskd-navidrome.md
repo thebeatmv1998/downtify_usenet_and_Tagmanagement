@@ -55,7 +55,7 @@ Herhangi bir alanı düzenlemek son sonucu temizler, çünkü artık formdakini 
 
 ### Bir parça nasıl eşleştirilir
 
-Downtify slskd’de parçanın başlığı ve sanatçısıyla arar ve sonuçları dosya adı ve süresinin parçayla ne kadar uyuştuğuna göre sıralar. Eşit derecede iyi eşleşmeler arasında önce MP3’ü, sonra FLAC’i tercih eder ve 256 kbps’in altında bit hızı bildiren dosyaları atlar. Arka arkaya en fazla beş adayı dener. Bir aktarım bitince Downtify dosyayı tutmadan önce etiketlerini ve süresini parçayla karşılaştırır.
+Downtify slskd’de parçanın başlığı ve sanatçısıyla arar ve sonuçları dosya adı ve süresinin parçayla ne kadar uyuştuğuna göre sıralar. Eşit derecede iyi eşleşmeler arasında önce MP3’ü, sonra FLAC’i tercih eder ve 256 kbps’in altında bit hızı bildiren dosyaları atlar. Arka arkaya en fazla beş adayı dener. Bir aktarım bitince Downtify dosyayı tutmadan önce etiketlerini ve süresini parçayla karşılaştırır. Adı veya klasörü şarkının başka bir sürümünü belirten bir dosya — `(Josh Harris Mix)` ya da `(Radio Edit)` gibi bir mix, edit, dub, VIP, mashup, demo, session veya akustik sürüm — parçanın kendi başlığında, albümünde ya da sanatçısında o kelime yoksa atlanır; `(Original Mix)`, `(Album Version)`, remaster’lar ve `Hot Fuss (Deluxe Version)` gibi baskı klasörleri korunur.
 
 Kabul edilebilir bir şey çıkmazsa, aktarım **Toplam zaman aşımı** içinde bitmezse veya uzak eşte **Kuyruk zaman aşımı**’ndan uzun süre ilerlemeden kuyrukta beklerse, Downtify sonraki ses kaynağına geçer.
 
@@ -99,6 +99,7 @@ Kaydetmeden önce alanları denetlemek için alanların altındaki **Bağlantıy
 | **Bu hesap kitaplık taraması başlatamaz.** | Navidrome yalnızca yöneticilerin tarama başlatmasına izin verir ve Downtify denediğinde bunu söylemez — yeni şarkılar yalnızca geç görünür. Bir yönetici kullanıcı adı ve parolası doldurun |
 | **Yönetici hesabı yönetici değil.** | Girdiğiniz yönetici girişi çalışıyor ama normal bir kullanıcıya ait |
 | **Navidrome yönetici kullanıcı adını veya parolasını reddetti.** | Tarama hesabının girişi yanlış; ana giriş ayrıca bildirilir |
+| **Navidrome dosyalarının yerini gizliyor.** | Downtify'ın oynatıcısında *Report Real Path* açık değilse Navidrome uydurma bir yol (albüm sanatçısı / albüm / numara - başlık) döndürür; şarkılar yalnızca başlığa göre eşleşir ve bazıları sessizce çalma listelerinin dışında kalır. Navidrome'da **Players**'ı açın, Downtify'ın istemci adını taşıyanı (varsayılan `Downtify`) düzenleyin ve **Report Real Path**'i açın. Kontrol kütüphanenin ilk şarkılarına bakar; boş kütüphanede atlanır |
 | **Navidrome kullanıcı adını veya parolayı reddetti.** | Sunucu yanıtladı, ama bu girişe değil |
 | **… erişilemiyor / zamanında yanıt vermedi.** | Yanlış adres veya bağlantı noktası, sunucu kapalı ya da Downtify kapsayıcısından erişilemiyor |
 | **Navidrome’a benzemiyor.** | Bir şey yanıtladı ama Subsonic API değil — çoğu zaman yanlış bir bağlantı noktası ya da adreste eksik bir temel URL |
@@ -125,6 +126,10 @@ Parçalar Navidrome şarkılarıyla önce yola, sonra etiketlere göre eşleşti
 ::: warning Etiketleri çalma listesiyle uyuşmayan dosyalar silinir
 Bir çalma listesi yenilendiğinde (silmelerden, **Kitaplık yollarını düzelt**’ten ya da zaten tam bir çalma listesinde **Eksikleri indir**’den sonra), bir Spotify parçası için kaydedilmiş bir kitaplık dosyası, gömülü başlığı/sanatçısı o parçayla açıkça uyuşmuyorsa **diskten silinir** — Downtify bunu yanlış bir indirme sayar. Etiketleri elle düzenliyorsanız bunu aklınızda tutun.
 :::
+
+### Bir şarkı Navidrome çalma listesinde yoksa
+
+Yöneticiler Kütüphane'de bir şarkının menüsünden **Şarkı ayrıntıları**'nı açabilir. Downtify'ın dosya hakkında kaydettiklerini gösterir: sunucudaki yeri, etiketleri, Spotify parçası, hangi kaynağın indirdiği, kaç izlemede olduğu ve kayıtlı Navidrome şarkı kimliği. **Navidrome'da şimdi kontrol et**, çalma listesi eşitlemenin yaptığı aramaların aynısını yapar ve Navidrome'un sunduğu şarkıları, her birinin geçtiği kontrollerle (yol, başlık, sanatçı, süre) ve eşleşmenin nasıl yapıldığıyla ya da neden yapılmadığıyla listeler. Navidrome hiçbir şey bulmadıysa klasörü henüz taramamış olabilir; tüm şarkılar yol kontrolünde kalıyorsa yukarıdaki *Navidrome dosyalarının yerini gizliyor* bölümüne bakın.
 
 ### Çalma listesi kapağı
 

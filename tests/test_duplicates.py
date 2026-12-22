@@ -7,9 +7,7 @@ from typing import Any
 from downtify import duplicates
 
 
-def _entry(
-    file: str, title: str, artist: str, **extra: Any
-) -> dict[str, Any]:
+def _entry(file: str, title: str, artist: str, **extra: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {
         'file': file,
         'title': title,

@@ -37,10 +37,12 @@ Downtify 的全部功能，按侧边栏中的领域分组。每个功能都有�
 | [按声音识别歌曲](acoustid.md) | 用 AcoustID 按声音识别旧文件（可选），匹配确定时添加 ISRC |
 | [替换音频](replace-audio.md) | 歌曲或版本不正确时，在 YouTube Music 或 YouTube 上选择正确音频；文件名、标签和播放列表保持不变 |
 | [低码率报告](low-bitrate-report.md) | 列出低于 256 kbps 的文件，经你批准后逐个用 Soulseek 上的更佳副本替换；旧文件会进入音乐回收站 |
+| [升级 YouTube 下载](youtube-upgrade.md) | 来自 YouTube 的歌曲即使保存为 MP3 320，实际也只有约 128–160 kbps：找出它们并自动换成 Soulseek 上的真正副本；旧文件进入音乐回收站 |
 | [艺人照片、横幅与简介](artist-images.md) | 从 YouTube Music、Deezer、Spotify 或自定义上传中选择艺人照片和横幅，并按需或自动从 Apple Music 和 Deezer 获取简介、来源地和链接 |
 | [存储空间与用量](storage-usage.md) | 查看媒体库大小和增长速度、各部分来源、下载结果，以及重复文件、slskd 副本和残留文件的占用 |
 | [音乐回收站](music-trash.md) | 可选：删除的歌曲会在回收站中保留 30 天，可连同点赞和播放列表一起恢复 |
 | [医生](doctor.md) | 找出旧版本留下的内容，例如 Soulseek 下载的第二份副本或 Navidrome 中重复的播放列表，并修复确认安全的部分 |
+| [维护](maintenance.md) | 在一个地方查看库的大型任务，让它们在内存预算内依次运行，并获得容器推荐的内存限制 |
 
 ## 标签与文件
 
@@ -75,6 +77,8 @@ Downtify 的全部功能，按侧边栏中的领域分组。每个功能都有�
 | [统计](stats.md) | 按周、月或年查看你最常听的艺人、专辑、歌曲和流派、收听时长以及下载的歌曲 |
 | [播客](podcasts.md) | 通过 RSS feed、Spotify 链接或名称订阅节目；新剧集会自动下载并写入标签 |
 | [移动应用](mobile-apps.md) | 在 Android 和 iOS 应用中登录，或通过二维码配对，并向其传输原始或转码后的媒体库音频 |
+| [Subsonic 应用](subsonic.md) | 在 Symfonium、Feishin、DSub 等 Subsonic 应用中播放媒体库，还能找到并播放你尚未拥有的 YouTube Music 歌曲 |
+| [ListenBrainz](listenbrainz.md) | 把你在 Downtify、它的应用和 Subsonic 应用中播放的歌曲发送到你自己的 ListenBrainz 主页 |
 | [安装为应用](pwa.md) | 将 Downtify 添加到手机主屏幕，像原生应用一样全屏打开 |
 
 ## 音源与集成
@@ -94,6 +98,7 @@ Downtify 的全部功能，按侧边栏中的领域分组。每个功能都有�
 | [用户与登录](users.md) | 用户名密码登录（新服务器默认 `admin` / `downtify`）、管理员和普通用户账号、个人偏好设置，以及登录和播放活动日志 |
 | [服务器设置](server.md) | 由管理员在设置中更改 Downtify 监听端口，并可选择立即重启 |
 | [备份](backups.md) | 按计划或随时备份设置、监控项和歌曲列表，在磁盘丢失后或在新服务器上恢复 |
+| [导出诊断信息](diagnostics.md) | 一个包含版本、设置和最近日志的文本文件，已移除密钥，用于 GitHub issue 或 AI 聊天 |
 | [通知](notifications.md) | 把长任务（医生、媒体库升级、评分、备份）和下载的消息发到 Discord、ntfy、Gotify 或 webhook，并支持 `/status` 等 Discord 命令 |
 | [仅媒体库模式](library-only.md) | 将所有账号和应用限制在媒体库中已有的音乐：不进行外部搜索、流式播放或下载 |
 | [出站代理](outbound-proxy.md) | 通过 HTTP、HTTPS 或 SOCKS5 代理发送 Downtify 的出站流量 |

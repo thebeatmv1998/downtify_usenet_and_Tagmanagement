@@ -24,19 +24,19 @@ def test_cache_store_and_get(tmp_path: Path) -> None:
             'artists': ['Artist'],
         },
     ]
-    cache.store('playlist12345678901234567890', 'My Mix', tracks)
-    hit = cache.get('playlist12345678901234567890')
+    cache.store('playlist12345678901234', 'My Mix', tracks)
+    hit = cache.get('playlist12345678901234')
     assert hit is not None
     name, rows = hit
     assert name == 'My Mix'
     assert len(rows) == 1
     assert rows[0]['song_id'] == '4uLU6hMCjMI75M1A2tKUQC'
-    assert cache.track_count('playlist12345678901234567890') == 1
+    assert cache.track_count('playlist12345678901234') == 1
 
 
 def test_fetch_playlist_tracks_uses_cache(tmp_path: Path) -> None:
     cache = PlaylistSpotifyCache(tmp_path / 'lib.db')
-    sid = 'playlist12345678901234567890'
+    sid = 'playlist12345678901234'
     cache.store(
         sid,
         'Cached',
@@ -53,7 +53,7 @@ def test_fetch_playlist_tracks_uses_cache(tmp_path: Path) -> None:
 
 def test_fetch_playlist_tracks_refresh_bypasses_cache(tmp_path: Path) -> None:
     cache = PlaylistSpotifyCache(tmp_path / 'lib.db')
-    sid = 'playlist12345678901234567890'
+    sid = 'playlist12345678901234'
     cache.store(sid, 'Old', [])
     fresh = [{'song_id': '1x00000000000000000000', 'name': 'New'}]
     with patch(
@@ -71,7 +71,7 @@ def test_fetch_playlist_tracks_refresh_bypasses_cache(tmp_path: Path) -> None:
 
 def test_store_indexes_tracks_for_lookup(tmp_path: Path) -> None:
     cache = PlaylistSpotifyCache(tmp_path / 'lib.db')
-    sid = 'playlist12345678901234567890'
+    sid = 'playlist12345678901234'
     tid = '4uLU6hMCjMI75M1A2tKUQC'
     cache.store(
         sid,
@@ -86,7 +86,7 @@ def test_store_indexes_tracks_for_lookup(tmp_path: Path) -> None:
 
 def test_store_allows_duplicate_track_ids(tmp_path: Path) -> None:
     cache = PlaylistSpotifyCache(tmp_path / 'lib.db')
-    sid = 'playlist12345678901234567890'
+    sid = 'playlist12345678901234'
     tid = '4uLU6hMCjMI75M1A2tKUQC'
     tracks = [
         {'song_id': tid, 'name': 'Song', 'artists': ['Artist']},
@@ -101,7 +101,7 @@ def test_store_allows_duplicate_track_ids(tmp_path: Path) -> None:
 
 def test_fetch_track_metadata_uses_playlist_cache(tmp_path: Path) -> None:
     cache = PlaylistSpotifyCache(tmp_path / 'lib.db')
-    sid = 'playlist12345678901234567890'
+    sid = 'playlist12345678901234'
     tid = '4uLU6hMCjMI75M1A2tKUQC'
     cache.store(sid, 'Mix', [{'song_id': tid, 'name': 'Cached Song'}])
     with patch(
@@ -117,8 +117,12 @@ def test_youtube_playlist_ids_are_not_warmed_as_spotify(tmp_path: Path):
     feed it to the Spotify embed endpoint and retry forever."""
     from downtify.playlists import spotify_cache as psc
 
-    assert not psc.is_spotify_playlist_id('RDCLAK5uy_kWiJXUNLZM9EyS3GBGznl1ku8_cOos97U')
-    assert not psc.is_spotify_playlist_id('OLAK5uy_lHhvz0QidERkExcbanSKQCrzv6g')
+    assert not psc.is_spotify_playlist_id(
+        'RDCLAK5uy_kWiJXUNLZM9EyS3GBGznl1ku8_cOos97U'
+    )
+    assert not psc.is_spotify_playlist_id(
+        'OLAK5uy_lHhvz0QidERkExcbanSKQCrzv6g'
+    )
     assert psc.is_spotify_playlist_id('37i9dQZF1DXcBWIGoYBM5M')
 
     cache = PlaylistSpotifyCache(tmp_path / 'cache.db')
@@ -128,12 +132,16 @@ def test_youtube_playlist_ids_are_not_warmed_as_spotify(tmp_path: Path):
         'playlist_info_and_tracks',
         lambda sid: called.append(sid) or ('Name', []),
     ):
-        warmed = asyncio.run(psc.warm_uncached_playlists(
-            cache,
-            ['RDCLAK5uy_kWiJXUNLZM9EyS3GBGznl1ku8_cOos97U',
-             '37i9dQZF1DXcBWIGoYBM5M'],
-            delay_seconds=0,
-        ))
+        warmed = asyncio.run(
+            psc.warm_uncached_playlists(
+                cache,
+                [
+                    'RDCLAK5uy_kWiJXUNLZM9EyS3GBGznl1ku8_cOos97U',
+                    '37i9dQZF1DXcBWIGoYBM5M',
+                ],
+                delay_seconds=0,
+            )
+        )
     assert warmed == 1
     assert called == ['37i9dQZF1DXcBWIGoYBM5M']
 

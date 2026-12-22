@@ -2,10 +2,13 @@
   <div
     class="mx-auto flex max-w-[1280px] flex-col gap-6 px-4 pt-6 sm:px-6 md:pt-8 lg:px-10"
   >
-    <PageHeader
-      :title="t('settings.title')"
-      :subtitle="t('settings.subtitle')"
-    />
+    <PageHeader :title="t('settings.title')" :subtitle="t('settings.subtitle')">
+      <SettingsSearch
+        v-if="sm.loaded.value"
+        :sections="sections"
+        @go="goToSetting"
+      />
+    </PageHeader>
 
     <div class="grid items-start gap-8 lg:grid-cols-[220px_minmax(0,1fr)]">
       <!-- Section navigation -->
@@ -38,7 +41,11 @@
       <UiPanelSkeleton v-if="!sm.loaded.value" :count="2" />
 
       <Transition v-else name="page" mode="out-in">
-        <div :key="section" class="flex min-w-0 flex-col gap-8">
+        <div
+          :key="section"
+          :data-settings-section="section"
+          class="flex min-w-0 flex-col gap-8"
+        >
           <!-- General -->
           <template v-if="section === 'general'">
             <AccountSettings v-if="!auth.authDisabled.value" />
@@ -203,7 +210,26 @@
                 />
               </SettingRow>
             </SettingGroup>
+            <RadioSettings v-if="auth.isAdmin.value" />
             <NormalizationSettings />
+            <SettingGroup
+              v-if="auth.isAdmin.value"
+              :title="t('maintenance.sectionLoudness')"
+            >
+              <SettingRow
+                :label="t('settings.loudnessMoved')"
+                :description="t('settings.loudnessMovedHint')"
+              >
+                <UiButton
+                  variant="ghost"
+                  size="sm"
+                  :to="{ name: 'Maintenance', hash: '#loudness' }"
+                  icon-right="arrow-up-right"
+                >
+                  {{ t('settings.ratingsOpenMaintenance') }}
+                </UiButton>
+              </SettingRow>
+            </SettingGroup>
             <SettingGroup :title="t('settings.playlistsGroup')">
               <SettingRow
                 :label="t('settings.showPublicPlaylists')"
@@ -1077,9 +1103,18 @@
                   :aria-label="t('settings.playlistCover')"
                 />
               </SettingRow>
+              <!-- Same check as the Doctor's and the Maintenance page's. -->
+              <SettingRow
+                stacked
+                :label="t('covers.settingsLabel')"
+                :description="t('covers.hint')"
+              >
+                <CoverUpgradePanel compact />
+              </SettingRow>
               <!-- Saved once, the first time an artist's page is opened;
                    the artist edit modal can always pick either by hand. -->
               <SettingRow
+                id="artist-photos"
                 :label="t('settings.artistCover')"
                 :description="t('settings.artistCoverHint')"
               >
@@ -1184,6 +1219,16 @@
                     (v) =>
                       (s.max_parallel_downloads = clampParallelDownloads(v))
                   "
+                />
+              </SettingRow>
+              <SettingRow
+                :label="t('settings.maintenanceSlots')"
+                :description="t('settings.maintenanceSlotsHint')"
+              >
+                <UiSelect
+                  v-model="s.maintenance_download_slots"
+                  :options="maintenanceSlotOptions"
+                  :label="t('settings.maintenanceSlots')"
                 />
               </SettingRow>
               <SettingRow
@@ -1521,41 +1566,20 @@
             <SettingGroup
               v-if="s.navidrome.enabled"
               :title="t('settings.ratingsGroup')"
-              :description="t('settings.ratingsHint')"
             >
-              <SettingRow :label="t('settings.ratingsRepeat')">
-                <UiSelect
-                  v-model="s.navidrome_ratings.repeat"
-                  :options="ratingsRepeatOptions"
-                  :label="t('settings.ratingsRepeat')"
-                />
-              </SettingRow>
               <SettingRow
-                :label="t('settings.ratingsSkipRated')"
-                :description="t('settings.ratingsSkipRatedHint')"
+                :label="t('settings.ratingsMoved')"
+                :description="t('settings.ratingsMovedHint')"
               >
-                <UiSwitch
-                  v-model="s.navidrome_ratings.skip_rated"
-                  :aria-label="t('settings.ratingsSkipRated')"
-                />
+                <UiButton
+                  variant="ghost"
+                  size="sm"
+                  :to="{ name: 'Maintenance', hash: '#ratings' }"
+                  icon-right="arrow-up-right"
+                >
+                  {{ t('settings.ratingsOpenMaintenance') }}
+                </UiButton>
               </SettingRow>
-              <SettingRow :label="t('settings.ratingsSkipStarred')">
-                <UiSwitch
-                  v-model="s.navidrome_ratings.skip_starred"
-                  :aria-label="t('settings.ratingsSkipStarred')"
-                />
-              </SettingRow>
-              <SettingRow
-                :label="t('settings.ratingsGrading')"
-                :description="t('settings.ratingsGradingHint')"
-              >
-                <UiSelect
-                  v-model="s.navidrome_ratings.grading"
-                  :options="ratingsGradingOptions"
-                  :label="t('settings.ratingsGrading')"
-                />
-              </SettingRow>
-              <NavidromeRatings :options="s.navidrome_ratings" />
             </SettingGroup>
           </template>
 
@@ -1590,6 +1614,15 @@
                 />
               </SettingRow>
               <SettingRow
+                :label="t('settings.userFolders')"
+                :description="t('settings.userFoldersHint')"
+              >
+                <UiSwitch
+                  v-model="s.user_folders"
+                  :aria-label="t('settings.userFolders')"
+                />
+              </SettingRow>
+              <SettingRow
                 :label="t('settings.reconcile')"
                 :description="t('settings.reconcileHint')"
                 stacked
@@ -1609,6 +1642,21 @@
                 >
                   {{ reconcileResult }}
                 </p>
+              </SettingRow>
+            </SettingGroup>
+            <SettingGroup v-if="auth.isAdmin.value" :title="t('doctor.title')">
+              <SettingRow
+                :label="t('settings.doctorMoved')"
+                :description="t('settings.doctorMovedHint')"
+              >
+                <UiButton
+                  variant="ghost"
+                  size="sm"
+                  :to="{ name: 'Maintenance', hash: '#doctor' }"
+                  icon-right="arrow-up-right"
+                >
+                  {{ t('settings.ratingsOpenMaintenance') }}
+                </UiButton>
               </SettingRow>
             </SettingGroup>
             <SettingGroup
@@ -1645,10 +1693,6 @@
 
           <template v-else-if="section === 'activity'">
             <ActivitySettings />
-          </template>
-
-          <template v-else-if="section === 'doctor'">
-            <DoctorSettings />
           </template>
 
           <template v-else-if="section === 'notifications'">
@@ -1729,9 +1773,85 @@
                 <UiButton
                   variant="ghost"
                   icon="arrow-up-right"
-                  href="https://henriquesebastiao.github.io/downtify/"
+                  href="https://downtify.henriquesebastiao.com/"
                 >
                   {{ t('settings.openDocs') }}
+                </UiButton>
+              </SettingRow>
+              <SettingRow
+                v-if="auth.isAdmin.value"
+                :label="t('settings.diagnostics')"
+                :description="t('settings.diagnosticsHint')"
+              >
+                <UiButton
+                  variant="ghost"
+                  icon="download"
+                  :href="API.diagnosticsExportURL()"
+                >
+                  {{ t('settings.diagnosticsDownload') }}
+                </UiButton>
+              </SettingRow>
+            </SettingGroup>
+            <SettingGroup
+              :title="t('settings.supportTitle')"
+              :description="t('settings.supportHint')"
+            >
+              <SettingRow
+                :label="t('settings.supportSponsor')"
+                :description="t('settings.supportSponsorHint')"
+              >
+                <UiButton
+                  icon="heart"
+                  href="https://github.com/sponsors/henriquesebastiao"
+                >
+                  {{ t('settings.supportSponsorButton') }}
+                </UiButton>
+              </SettingRow>
+              <SettingRow
+                :label="t('settings.supportCoffee')"
+                :description="t('settings.supportCoffeeHint')"
+              >
+                <UiButton
+                  icon="coffee"
+                  href="https://www.buymeacoffee.com/henriquesebastiao"
+                >
+                  {{ t('settings.supportCoffeeButton') }}
+                </UiButton>
+              </SettingRow>
+              <SettingRow
+                :label="t('settings.supportStar')"
+                :description="t('settings.supportStarHint')"
+              >
+                <UiButton
+                  variant="ghost"
+                  icon="star"
+                  href="https://github.com/henriquesebastiao/downtify"
+                >
+                  {{ t('settings.supportStarButton') }}
+                </UiButton>
+              </SettingRow>
+              <SettingRow
+                :label="t('settings.supportFeedback')"
+                :description="t('settings.supportFeedbackHint')"
+              >
+                <UiButton
+                  variant="ghost"
+                  icon="message"
+                  href="https://github.com/henriquesebastiao/downtify/issues/new/choose"
+                >
+                  {{ t('settings.supportFeedbackButton') }}
+                </UiButton>
+              </SettingRow>
+              <SettingRow
+                :label="t('settings.supportTranslate')"
+                :description="t('settings.supportTranslateHint')"
+              >
+                <UiButton
+                  variant="ghost"
+                  icon="globe"
+                  href="https://downtify.henriquesebastiao.com/features/internationalization/#contributing-a-translation"
+                >
+                  {{ t('settings.supportTranslateButton') }}
                 </UiButton>
               </SettingRow>
             </SettingGroup>
@@ -1779,8 +1899,15 @@
 
 <script setup>
 import GlobalQueueControl from '/src/components/queue/GlobalQueueControl.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import SettingsSearch from '/src/components/settings/SettingsSearch.vue'
+import {
+  findSettingTarget,
+  followSettingTarget,
+  jumpState,
+  scrollToAnchor,
+} from '/src/lib/settingsSearch'
 import AppIcon from '/src/components/ui/AppIcon.vue'
 import AppLogo from '/src/components/ui/AppLogo.vue'
 import UiBadge from '/src/components/ui/UiBadge.vue'
@@ -1802,10 +1929,12 @@ import PathSuggestInput from '/src/components/settings/PathSuggestInput.vue'
 import PresetPicker from '/src/components/settings/PresetPicker.vue'
 import AccountSettings from '/src/components/settings/AccountSettings.vue'
 import NormalizationSettings from '/src/components/settings/NormalizationSettings.vue'
+import RadioSettings from '/src/components/settings/RadioSettings.vue'
 import NavidromeRatings from '/src/components/settings/NavidromeRatings.vue'
 import ServerPortSetting from '/src/components/settings/ServerPortSetting.vue'
 import { lazyComponent } from '/src/components/ui/lazy'
 import SettingGroup from '/src/components/settings/SettingGroup.vue'
+import CoverUpgradePanel from '/src/components/covers/CoverUpgradePanel.vue'
 import SettingRow from '/src/components/settings/SettingRow.vue'
 import SourceOrder from '/src/components/settings/SourceOrder.vue'
 import { onlyOwnServers as onlyOwnServersEnabled } from '/src/lib/providerOrder'
@@ -1839,9 +1968,6 @@ const ExternalLibrarySettings = lazyComponent(
 const ActivitySettings = lazyComponent(
   () => import('/src/components/settings/ActivitySettings.vue')
 )
-const DoctorSettings = lazyComponent(
-  () => import('/src/components/settings/DoctorSettings.vue')
-)
 const AppsSettings = lazyComponent(
   () => import('/src/components/settings/AppsSettings.vue')
 )
@@ -1860,6 +1986,7 @@ const UsersSettings = lazyComponent(
 
 const { t, locale, setLocale, locales } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const sm = useSettingsManager()
 const auth = useAuth()
 const account = useAccount()
@@ -1972,22 +2099,15 @@ const coverSizeHint = computed(() =>
     ? `${t('settings.coverSizeHint')} ${t('settings.coverSizeRaised', { px: coverFloor.value })}`
     : t('settings.coverSizeHint')
 )
-const ratingsRepeatOptions = computed(() =>
-  ['off', 'daily', 'weekly', 'monthly'].map((value) => ({
-    value,
-    label: t(
-      `settings.ratingsRepeat${value[0].toUpperCase()}${value.slice(1)}`
-    ),
-  }))
-)
-const ratingsGradingOptions = computed(() =>
-  ['absolute', 'artist', 'album'].map((value) => ({
-    value,
-    label: t(
-      `settings.ratingsGrading${value[0].toUpperCase()}${value.slice(1)}`
-    ),
-  }))
-)
+// "Slots for maintenance": off (they share Parallel downloads), or 1-8
+// slots of their own.
+const maintenanceSlotOptions = computed(() => [
+  { value: 0, label: t('settings.maintenanceSlotsOff') },
+  ...Array.from({ length: 8 }, (_, i) => ({
+    value: i + 1,
+    label: String(i + 1),
+  })),
+])
 const slskdFormatsText = computed({
   get: () => (s.value.slskd.extensions || []).join(', '),
   set: (value) => {
@@ -2082,12 +2202,6 @@ const sections = computed(() =>
         admin: true,
       },
       {
-        id: 'doctor',
-        icon: 'stethoscope',
-        label: t('settings.doctor'),
-        admin: true,
-      },
-      {
         id: 'notifications',
         icon: 'bell',
         label: t('settings.notifications'),
@@ -2118,6 +2232,51 @@ const section = computed(() => {
     ? requested
     : 'general'
 })
+
+// Search box: opens the section, then scrolls to the setting and lights it
+// up for a moment. The section's contents swap in with a short animation
+// and some load their data first, so it looks for a little while.
+const jumps = jumpState()
+
+async function goToSetting(item) {
+  const current = jumps.start()
+  if (item.section !== section.value) {
+    await router.replace({
+      name: 'Settings',
+      params: { section: item.section },
+    })
+  }
+  if (item.kind === 'section') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  const texts = [item.text, item.group ? item.where.split(' › ').pop() : '']
+  await followSettingTarget(
+    () =>
+      findSettingTarget(
+        document.querySelector(`[data-settings-section="${item.section}"]`),
+        texts
+      ),
+    current
+  )
+}
+
+// A link to one setting (#artist-photos, from Maintenance → Artist
+// pictures): scroll to it and light it up like a search result, once its
+// section has loaded. Only on Settings: the page stays mounted while it
+// fades out, and the next page's hash (#doctor) is not a setting.
+function goToAnchor(hash) {
+  const id = String(hash || '').replace(/^#/, '')
+  if (!id || jumps.leaving || route.name !== 'Settings') return
+  const current = jumps.start()
+  scrollToAnchor(
+    id,
+    () => !jumps.leaving && current() && route.name === 'Settings'
+  )
+}
+onMounted(() => goToAnchor(route.hash))
+watch(() => route.hash, goToAnchor)
+onBeforeUnmount(() => jumps.leave())
 
 function needsValue(value) {
   return String(value ?? '').trim() ? '' : t('settings.required')

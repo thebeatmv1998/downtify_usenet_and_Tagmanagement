@@ -12,6 +12,7 @@ from typing import Any, Optional
 from downtify.core.db.batching import in_short_transactions
 from downtify.core.db.config import Dialect
 from downtify.core.db.core import Connection, Database, as_database
+from downtify.library import user_folders
 from downtify.library.cache_keys import file_content_key
 from downtify.library.paths import (
     locate_library_file,
@@ -22,6 +23,17 @@ _SPOTIFY_TRACK_ID = re.compile(r'^[a-zA-Z0-9]{22}$')
 _SPOTIFY_TRACK_URL = re.compile(
     r'(?:open\.spotify\.com|spotify\.com)/track/([a-zA-Z0-9]{22})'
 )
+
+
+def is_spotify_id(value: object) -> bool:
+    """Whether *value* is a Spotify id (22 letters and digits).
+
+    Tells a Spotify playlist apart from what other watches keep in the
+    same ``spotify_id`` columns: a YouTube channel (``UC`` + 22) or
+    playlist id, a Deezer number, a MusicBrainz UUID.
+    """
+
+    return bool(_SPOTIFY_TRACK_ID.fullmatch(str(value or '').strip()))
 
 
 def normalize_spotify_track_id(song: dict[str, Any]) -> Optional[str]:
@@ -368,9 +380,13 @@ def resolve_existing_download(
                 track_index.forget(tid)
 
     local = downloader.existing_filename_for(song, subdir=subdir)
-    if not local and callable(
-        getattr(downloader, 'find_existing_download', None)
+    if (
+        not local
+        and not user_folders.song_folder(song)
+        and callable(getattr(downloader, 'find_existing_download', None))
     ):
+        # With an account's own folder, only a file in that folder counts
+        # here; linking someone else's copy is left to downloads.
         local = downloader.find_existing_download(song, subdir=subdir)
     if local and locate_library_file(local, download_dir, slskd_dir):
         if track_index is not None:

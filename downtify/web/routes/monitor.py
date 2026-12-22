@@ -78,7 +78,13 @@ from downtify.library.catalog import (
     resolve_library_file,
 )
 from downtify.metadata import musicbrainz, spotify
-from downtify.monitor import artist_catalogue, retry_backoff, watch_reads
+from downtify.monitor import (
+    artist_catalogue,
+    reconcile_log,
+    retry_backoff,
+    watch_progress,
+    watch_reads,
+)
 from downtify.monitor.artist_suggestions import (
     artist_candidates,
     artist_suggestions,
@@ -98,6 +104,7 @@ from downtify.monitor.core import (
     normalize_release_types,
     parse_playlist_url,
     playlist_watch_key,
+    reconcile_downloaded_tracks,
     take_inventory,
 )
 from downtify.monitor.core import (
@@ -258,11 +265,15 @@ async def _resolve_watch_target(url: str) -> tuple[str, str, str]:
         except spotify_companion.CompanionWaiting:
             # A personal mix the Spotify companion hasn't read yet: its
             # name is public, its songs come once the companion reads it
-            # (the first check asks for that read).
+            # (the first check asks for that read). A private playlist's
+            # name isn't public either: a stand-in until the companion
+            # reads it (the check then follows the real name).
             try:
                 name = await asyncio.to_thread(
                     spotify.playlist_name_from_id, playlist_id
                 )
+            except spotify.PlaylistNotPublic:
+                name = 'Private Spotify playlist'
             except Exception as exc:
                 logger.exception('Failed to resolve playlist {}', playlist_id)
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -332,8 +343,8 @@ async def _resolve_watch_target(url: str) -> tuple[str, str, str]:
     raise HTTPException(
         status_code=400,
         detail=(
-            'A Spotify, Deezer or YouTube Music playlist URL, or a Spotify, '
-            'YouTube Music or MusicBrainz artist URL, is required'
+            'A Spotify, Deezer, YouTube Music or ListenBrainz playlist URL, or a '
+            'Spotify, YouTube Music or MusicBrainz artist URL, is required'
         ),
     )
 
@@ -1155,6 +1166,60 @@ def _monitor_stats(
     )
 
 
+@router.get('/api/monitor/progress')
+async def monitor_progress(request: Request) -> dict[str, Any]:
+    """How far each watch has got: songs in the library, failing and
+    still to try - see :mod:`downtify.monitor.watch_progress`."""
+
+    db = watch_service.require_monitor_db()
+    scope = (
+        None
+        if deps.request_is_admin(request)
+        else deps.request_user_id(request)
+    )
+    return await asyncio.to_thread(_monitor_progress, db, scope)
+
+
+def _monitor_progress(
+    db: PlaylistMonitorDB, scope: Optional[int]
+) -> dict[str, Any]:
+    watches = [w for w in db.list_playlists(scope) if w.kind != KIND_PODCAST]
+    failing = db.history.failure_counts()
+    repeats = watch_progress.repeats_by_watch(
+        db.history.repeat_counts(), {w.id: w.spotify_id for w in watches}
+    )
+    held = watch_progress.held_by_watch(db.list_all_downloaded_tracks())
+    songs: Any = _UNSET
+    rows = []
+    for watch in watches:
+        if watch.kind == KIND_ARTIST:
+            if songs is _UNSET:
+                # One read of the library for every artist.
+                songs = batch_jobs.library_songs()
+            releases = artist_releases(db, watch, songs=songs)['releases']
+            part = watch_progress.artist_progress(
+                releases, failing.get(watch.id, 0)
+            )
+        else:
+            part = watch_progress.playlist_progress(
+                watch.last_track_count,
+                held.get(watch.id, 0),
+                failing.get(watch.id, 0),
+            )
+        rows.append(
+            watch_progress.progress_row(
+                watch.id, watch.kind, part, repeats.get(watch.id)
+            )
+        )
+    return {
+        'watches': rows,
+        'totals': {
+            kind: watch_progress.add_up(r for r in rows if r['kind'] == kind)
+            for kind in (KIND_ARTIST, KIND_PLAYLIST)
+        },
+    }
+
+
 @router.get('/api/monitor/provenance')
 async def monitor_provenance(
     request: Request, file: str = ''
@@ -1332,3 +1397,39 @@ def _monitor_watch_tracks(
         'missing': len(order) - len(on_disk),
         'failures': _failures_with_next_try(db.history.failures(watch.id)),
     }
+
+
+# ── The hourly sweep of downloaded songs (#394, item 6) ────────────────
+
+
+@router.get('/api/monitor/reconcile')
+def monitor_reconcile_status() -> dict[str, Any]:
+    """What the hourly sweep forgot lately, and a sweep it held back
+    (see :mod:`downtify.monitor.reconcile_log`). Admins: it covers
+    everyone's watches."""
+
+    return reconcile_log.log.status()
+
+
+@router.post('/api/monitor/reconcile/forget')
+async def monitor_reconcile_forget() -> dict[str, Any]:
+    """Sweep now and forget every missing song, however many: what an
+    admin asks for once a held sweep's songs really are gone. Their
+    watches download them again."""
+
+    db = state.monitor_db
+    downloader = state.downloader
+    if db is None or downloader is None:
+        raise HTTPException(503, detail='Monitor not ready')
+    removed = await reconcile_downloaded_tracks(
+        db, downloader, settings=state.settings, allow_many=True
+    )
+    return {**reconcile_log.log.status(), 'forgotten': removed}
+
+
+@router.post('/api/monitor/reconcile/clear')
+def monitor_reconcile_clear() -> dict[str, Any]:
+    """Empty the list of forgotten songs (a held sweep stays)."""
+
+    reconcile_log.log.clear()
+    return reconcile_log.log.status()

@@ -37,12 +37,14 @@
     <RenamePlaylistModal />
     <PlaylistShareModal />
     <AddTracksToPlaylistModal />
+    <PlaylistDestinationModal />
     <DefaultPasswordPrompt />
     <WhatsNewDialog />
     <ReplaceAudioDialog v-if="auth.isAdmin.value" />
     <TagEditorDialog v-if="auth.isAdmin.value" />
     <BuyLinksDialog />
     <TrackOriginDialog />
+    <SongDetailsDialog v-if="auth.isAdmin.value" />
   </div>
 </template>
 
@@ -66,6 +68,7 @@ import UiDialog from '../ui/UiDialog.vue'
 import CreatePlaylistModal from '../library/CreatePlaylistModal.vue'
 import PlaylistShareModal from '../library/PlaylistShareModal.vue'
 import RenamePlaylistModal from '../library/RenamePlaylistModal.vue'
+import PlaylistDestinationModal from '../library/PlaylistDestinationModal.vue'
 import AddTracksToPlaylistModal from '../library/AddTracksToPlaylistModal.vue'
 import SignIn from './SignIn.vue'
 import DefaultPasswordPrompt from './DefaultPasswordPrompt.vue'
@@ -74,8 +77,11 @@ import ReplaceAudioDialog from '../library/ReplaceAudioDialog.vue'
 import TagEditorDialog from '../library/TagEditorDialog.vue'
 import BuyLinksDialog from '../library/BuyLinksDialog.vue'
 import TrackOriginDialog from '../monitor/TrackOriginDialog.vue'
+import SongDetailsDialog from '../library/SongDetailsDialog.vue'
 import API from '/src/model/api'
 import { useAccount } from '/src/model/account'
+import { useHandoff } from '/src/model/handoff'
+import { useSync } from '/src/model/sync'
 import { useAuth } from '/src/model/auth'
 import { useI18n } from '/src/i18n'
 import { usePlayer } from '/src/model/player'
@@ -89,6 +95,8 @@ import { prefetchRoutes } from '/src/lib/prefetch'
 
 const auth = useAuth()
 const account = useAccount()
+const handoff = useHandoff()
+const sync = useSync()
 const { t } = useI18n()
 const player = usePlayer()
 const { showLyrics } = usePlayerPrefs()
@@ -136,14 +144,17 @@ watch(
 )
 
 useLibrary().load()
-// The account's own preferences (theme, language...) and telling the
-// server what plays here, once someone is signed in.
+// The account's own preferences (theme, language...), telling the
+// server what plays here and following the account's other players
+// ("Continue here"), once someone is signed in.
 watch(
   () => auth.user.value?.id,
   (id) => {
     if (!id) return
     account.start()
     account.startPlaybackReports()
+    handoff.start()
+    sync.start()
   },
   { immediate: true }
 )

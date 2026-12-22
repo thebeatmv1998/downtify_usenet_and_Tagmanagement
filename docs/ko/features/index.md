@@ -37,10 +37,12 @@ Downtify가 하는 모든 일을 사이드바와 같은 영역별로 묶었습�
 | [소리로 노래 식별](acoustid.md) | AcoustID로 오래된 파일을 소리로 식별(선택)하고 일치가 확실할 때 ISRC 추가 |
 | [음원 교체](replace-audio.md) | 곡이나 버전이 틀렸나요? YouTube Music이나 YouTube에서 맞는 것을 고르세요. 파일은 이름, 태그, 재생목록을 유지합니다 |
 | [낮은 비트레이트 보고서](low-bitrate-report.md) | 256 kbps 미만 파일을 나열하고, 승인 후 각각을 Soulseek의 더 나은 사본으로 교체합니다. 이전 파일은 음악 휴지통으로 이동합니다 |
+| [YouTube 다운로드 업그레이드](youtube-upgrade.md) | YouTube에서 받은 곡은 MP3 320으로 저장해도 실제로는 약 128–160 kbps입니다. 이런 곡을 찾아 Soulseek의 진짜 사본으로 자동 교체하고, 이전 파일은 음악 휴지통으로 보냅니다 |
 | [아티스트 사진, 배너, 소개](artist-images.md) | YouTube Music, Deezer, Spotify 또는 직접 업로드한 실제 사진과 배너를 아티스트에 지정하고, Apple Music과 Deezer에서 소개, 출신지, 링크를 자동 또는 수동으로 가져오기 |
 | [저장 공간 및 사용량](storage-usage.md) | 라이브러리 크기와 증가 속도, 각 부분의 출처, 다운로드 결과, 그리고 중복 파일·slskd 사본·남은 파일이 차지하는 공간을 확인합니다 |
 | [음악 휴지통](music-trash.md) | 선택 사항: 삭제한 곡은 30일 동안 휴지통에서 기다리며, 좋아요와 재생목록과 함께 복원할 수 있습니다 |
 | [닥터](doctor.md) | Soulseek 다운로드의 두 번째 사본이나 Navidrome의 중복 재생목록처럼 이전 버전이 남긴 것을 찾아 안전한 것만 수리 |
+| [유지보수](maintenance.md) | 라이브러리의 큰 작업을 한곳에서 보고, 메모리 예산 안에서 차례로 실행하고, 컨테이너에 권장하는 메모리 제한을 확인합니다 |
 
 ## 태그와 파일
 
@@ -75,6 +77,8 @@ Downtify가 하는 모든 일을 사이드바와 같은 영역별로 묶었습�
 | [통계](stats.md) | 가장 많이 들은 아티스트, 앨범, 곡, 장르와 청취 시간, 다운로드한 곡을 주·월·연 단위로 보여줌 |
 | [팟캐스트](podcasts.md) | RSS 피드, Spotify 링크 또는 이름으로 프로그램을 구독하면 새 에피소드가 자동으로 내려받아지고 태그가 입력됨 |
 | [모바일 앱](mobile-apps.md) | Android·iOS 앱에서 로그인하거나 QR 코드로 페어링하고 라이브러리를 스트리밍(원본 또는 트랜스코딩) |
+| [Subsonic 앱](subsonic.md) | Symfonium, Feishin, DSub 등 Subsonic 앱에서 라이브러리를 재생하고, 아직 없는 YouTube Music 노래도 찾아 재생 |
+| [ListenBrainz](listenbrainz.md) | Downtify, Downtify 앱, Subsonic 앱에서 재생한 노래를 내 ListenBrainz 프로필로 보내기 |
 | [앱으로 설치](pwa.md) | Downtify를 휴대폰 홈 화면에 추가하면 네이티브 앱처럼 전체 화면으로 열립니다 |
 
 ## 소스와 연동
@@ -94,6 +98,7 @@ Downtify가 하는 모든 일을 사이드바와 같은 영역별로 묶었습�
 | [사용자와 로그인](users.md) | 사용자 이름과 비밀번호로 로그인(새 서버에서는 `admin` / `downtify`), 관리자와 일반 사용자 계정, 사용자별 설정, 로그인과 각자 듣는 곡의 활동 로그 |
 | [서버 설정](server.md) | Downtify가 수신하는 포트를 설정(관리자)에서 변경하고, 원하면 즉시 재시작 |
 | [백업](backups.md) | 설정, 감시 목록, 곡 목록을 일정에 따라 또는 원할 때 저장해, 디스크를 잃은 뒤나 새 서버에서 되살리기 |
+| [진단 정보 내보내기](diagnostics.md) | 버전, 설정, 최근 로그를 비밀 값 없이 담은 텍스트 파일 하나, GitHub 이슈나 AI 채팅용 |
 | [알림](notifications.md) | 긴 작업(닥터, 라이브러리 업그레이드, 별점, 백업)과 다운로드에 대한 메시지를 Discord, ntfy, Gotify, 웹훅으로 보내고, `/status` 같은 Discord 명령에 답합니다 |
 | [라이브러리 전용 모드](library-only.md) | 모든 계정과 앱을 라이브러리에 이미 있는 음악으로 제한: 외부 검색, 스트리밍, 다운로드 없음 |
 | [아웃바운드 프록시](outbound-proxy.md) | Downtify의 외부 트래픽을 HTTP, HTTPS 또는 SOCKS5 프록시로 보내기 |

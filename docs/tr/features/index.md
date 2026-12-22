@@ -37,10 +37,12 @@ Downtify’ın yaptığı her şey, kenar çubuğundaki gibi alanlara göre grup
 | [Şarkıları sesinden tanı](acoustid.md) | Eski dosyaları AcoustID ile seslerinden tanıyın (isteğe bağlı) ve eşleşme kesinse ISRC’lerini ekleyin |
 | [Sesi değiştir](replace-audio.md) | Yanlış şarkı ya da sürüm mü? Doğrusunu YouTube Music veya YouTube’da seçin; dosya adını, etiketlerini ve çalma listelerini korur |
 | [Düşük bit hızı raporu](low-bitrate-report.md) | 256 kbps altındaki dosyaları listele ve her birini, onayından sonra, Soulseek’ten daha iyi bir kopyayla değiştir; eski dosya müzik çöp kutusuna gider |
+| [YouTube indirmelerini iyileştir](youtube-upgrade.md) | YouTube’dan gelen şarkılar MP3 320 olarak kaydedilse bile aslında yaklaşık 128–160 kbps’tir: onları bul ve otomatik olarak Soulseek’ten gerçek kopyalarla değiştir; eski dosyalar müzik çöp kutusuna gider |
 | [Sanatçı fotoğrafı, afişi ve biyografisi](artist-images.md) | Bir sanatçı için YouTube Music, Deezer, Spotify veya kendi yüklemenizden gerçek bir fotoğraf ve afiş seçin; biyografisini, kökenini ve bağlantılarını Apple Music ve Deezer’dan otomatik ya da isteğe bağlı olarak alın |
 | [Depolama ve kullanım](storage-usage.md) | Kitaplığın ne kadar büyük olduğunu ve ne hızla büyüdüğünü, her parçanın hangi kaynaktan geldiğini, indirmelerin nasıl sonuçlandığını ve yinelenenlerin, slskd kopyalarının ve artıkların ne kadar yer kapladığını görün |
 | [Müzik çöp kutusu](music-trash.md) | İsteğe bağlı: kaldırılan şarkılar 30 gün boyunca bir çöp kutusunda bekler, beğenileri ve çalma listeleriyle geri getirilmeye hazır |
 | [Doktor](doctor.md) | Eski sürümlerin geride bıraktıklarını, örneğin Soulseek indirmelerinin ikinci kopyalarını veya Navidrome’daki yinelenen çalma listelerini bulun ve güvenli olanı onarın |
+| [Bakım](maintenance.md) | Kütüphanenin büyük işlerini tek yerde gör, bellek bütçesi içinde sırayla çalışmalarını sağla ve kapsayıcı için önerilen bellek sınırını öğren |
 
 ## Etiketler ve dosyalar
 
@@ -75,6 +77,8 @@ Downtify’ın yaptığı her şey, kenar çubuğundaki gibi alanlara göre grup
 | [İstatistikler](stats.md) | En çok dinlediğiniz sanatçılar, albümler, şarkılar ve türler, dinleme süreniz ve indirdikleriniz; haftalık, aylık ya da yıllık |
 | [Podcast’ler](podcasts.md) | Bir programa RSS akışı, Spotify bağlantısı veya adla abone olun; yeni bölümler kendiliğinden indirilir ve etiketlenir |
 | [Mobil uygulamalar](mobile-apps.md) | Android ve iOS uygulamalarında oturum açın ya da onları QR koduyla eşleştirin ve kitaplığı onlara akıtın (özgün ya da dönüştürülmüş) |
+| [Subsonic uygulamaları](subsonic.md) | Kitaplığı Symfonium, Feishin, DSub ve diğer Subsonic uygulamalarında dinleyin; bunlar henüz sizde olmayan YouTube Music şarkılarını da bulup çalar |
+| [ListenBrainz](listenbrainz.md) | Downtify’da, uygulamalarında ve Subsonic uygulamalarında dinlediğiniz şarkıları kendi ListenBrainz profilinize gönderin |
 | [Uygulama olarak yükle](pwa.md) | Downtify’ı telefonun ana ekranına ekleyin; orada yerel bir uygulama gibi tam ekran açılır |
 
 ## Kaynaklar ve entegrasyonlar
@@ -94,6 +98,7 @@ Downtify’ın yaptığı her şey, kenar çubuğundaki gibi alanlara göre grup
 | [Kullanıcılar ve oturum açma](users.md) | Kullanıcı adı ve parolayla oturum açma (yeni sunucuda `admin` / `downtify`), yönetici ve normal kullanıcı hesapları, kullanıcı başına tercihler ve oturum açmaların ve herkesin ne dinlediğinin etkinlik günlüğü |
 | [Sunucu ayarları](server.md) | Downtify’ın dinlediği bağlantı noktası, Ayarlar’dan (yöneticiler) değiştirilir; isterseniz hemen yeniden başlatma ile |
 | [Yedekler](backups.md) | Ayarları, izlemeleri ve şarkı listesini bir zamanlamayla ya da istediğinizde yedekleyin; bir disk kaybından sonra ya da yeni bir sunucuda geri getirin |
+| [Tanılamayı dışa aktar](diagnostics.md) | Sürüm, ayarlar ve son günlükleri gizli değerler olmadan içeren tek bir metin dosyası; GitHub issue’su veya yapay zekâ sohbeti için |
 | [Bildirimler](notifications.md) | Uzun görevler (Doktor, kütüphane yükseltmesi, puanlar, yedekler) ve indirmeler hakkında Discord, ntfy, Gotify veya webhook mesajları, `/status` gibi Discord komutlarıyla |
 | [Yalnızca kitaplık modu](library-only.md) | Tüm hesapları ve uygulamaları kitaplıkta zaten olan müzikle sınırlayın: dış arama, akış ya da indirme yok |
 | [Giden proxy](outbound-proxy.md) | Downtify’ın giden trafiğini bir HTTP, HTTPS veya SOCKS5 proxy üzerinden gönderin |

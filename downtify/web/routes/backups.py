@@ -118,14 +118,8 @@ async def back_up(trigger: str) -> backup.BackupInfo:
             )
             raise
         _last_error.clear()
-        notifications.task_finished(
-            'backup',
-            'Backup',
-            summary=[
-                ('Watches', f'{info.watches:,}'),
-                ('Songs', f'{info.songs:,}'),
-            ],
-        )
+        # A backup that works says nothing: one runs every day, and a
+        # daily "finished" message is noise. Only a failure is news.
         return info
 
 
@@ -268,6 +262,7 @@ async def _restore_songs(
         '',
         generate_m3u=False,
         user_id=deps.request_user_id(request),
+        queued_by='backup',
     )
     queued = len(result.get('job_ids') or []) or len(missing)
     return len(missing), queued

@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 
 import API from '/src/model/api'
+import { startedBody } from '/src/model/waiting'
 import { currentLocale, t } from '/src/i18n'
 
 const FAST_MS = 1500
@@ -61,12 +62,8 @@ export function describeRatings({ job, last, nextRunAt }, now = Date.now()) {
       {
         when: formatDate(last.finished_at),
         rated: (result.rated ?? 0).toLocaleString(currentLocale.value),
-        skipped: (result.skipped ?? 0).toLocaleString(
-          currentLocale.value
-        ),
-        notFound: (result.not_found ?? 0).toLocaleString(
-          currentLocale.value
-        ),
+        skipped: (result.skipped ?? 0).toLocaleString(currentLocale.value),
+        notFound: (result.not_found ?? 0).toLocaleString(currentLocale.value),
       }
     )
     view.lastText =
@@ -148,10 +145,14 @@ export function useNavidromeRatings(getOptions) {
     starting.value = true
     runError.value = ''
     try {
-      const { data } = await API.navidromeRatingsRun({
-        preview,
-        ...getOptions(),
-      })
+      // A run that waits its turn behind other library jobs (202) is
+      // said once; its body is not the job.
+      const data = startedBody(
+        await API.navidromeRatingsRun({
+          preview,
+          ...getOptions(),
+        })
+      )
       if (data?.state) job.value = data
     } catch (err) {
       runError.value = runErrorText(err)
@@ -176,4 +177,20 @@ export function useNavidromeRatings(getOptions) {
   }
 
   return { view, runError, starting, refresh, start, stop, dispose }
+}
+
+// The choices of the "Repeat" (`repeat`) or "Stars from" (`grading`)
+// option, labelled in the page's language.
+const RATING_CHOICES = {
+  repeat: ['off', 'daily', 'weekly', 'monthly'],
+  grading: ['absolute', 'artist', 'album'],
+}
+export function ratingChoices(option, t) {
+  const prefix = option === 'repeat' ? 'Repeat' : 'Grading'
+  return (RATING_CHOICES[option] || []).map((value) => ({
+    value,
+    label: t(
+      `settings.ratings${prefix}${value[0].toUpperCase()}${value.slice(1)}`
+    ),
+  }))
 }

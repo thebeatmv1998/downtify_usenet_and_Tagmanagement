@@ -98,9 +98,10 @@ def validate_public_url(url: str) -> str:
 
 
 def _redirect_target(current: str, response: httpx.Response) -> Optional[str]:
-    if response.status_code not in _REDIRECT_CODES:
+    if getattr(response, 'status_code', None) not in _REDIRECT_CODES:
         return None
-    location = response.headers.get('location', '').strip()
+    headers = getattr(response, 'headers', {}) or {}
+    location = str(headers.get('location', '') or '').strip()
     if not location:
         return None
     return urljoin(current, location)
@@ -136,28 +137,26 @@ def safe_stream(
     url: str,
     *,
     timeout: Any,
+    headers: Optional[dict[str, str]] = None,
     max_redirects: int = 4,
 ) -> Iterator[httpx.Response]:
     """Stream *url*, checking the initial address and every redirect."""
 
     current = validate_public_url(url)
-    client = httpx.Client(timeout=timeout, follow_redirects=False)
-    try:
-        for _ in range(max_redirects + 1):
-            request = client.build_request('GET', current)
-            response = client.send(request, stream=True)
+    for _ in range(max_redirects + 1):
+        with httpx.stream(
+            'GET',
+            current,
+            timeout=timeout,
+            headers=headers,
+            follow_redirects=False,
+        ) as response:
             target = _redirect_target(current, response)
             if target is None:
-                try:
-                    yield response
-                finally:
-                    response.close()
+                yield response
                 return
-            response.close()
-            current = validate_public_url(target)
-        raise UnsafeUrl('Too many redirects')
-    finally:
-        client.close()
+        current = validate_public_url(target)
+    raise UnsafeUrl('Too many redirects')
 
 
 def response_is_safe(response: httpx.Response) -> bool:

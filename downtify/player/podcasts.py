@@ -82,6 +82,17 @@ _DOWNLOAD_TIMEOUT = httpx.Timeout(15, read=120)
 _CHUNK_SIZE = 1 << 16  # 64 KiB
 _MAX_ARTWORK_BYTES = 20 * 1024 * 1024
 
+#: Sent on every podcast request (feed, artwork, episode audio). Without
+#: it httpx announces itself as ``python-httpx/<version>``, which many
+#: CDNs, WAFs and paywalled publishers block as a scraper: the feed
+#: loads but every episode download fails with 403. A named client with
+#: a contact URL is what podcast hosts expect from an app.
+_HTTP_HEADERS = {
+    'User-Agent': (
+        'Downtify/podcasts (+https://github.com/henriquesebastiao/downtify)'
+    )
+}
+
 #: Enclosure MIME type -> file extension. Only audio; a video enclosure
 #: is dropped at parse time (video podcasts are a non-goal — see the
 #: module docstring in the feature docs).
@@ -339,9 +350,7 @@ def fetch_feed(feed_url: str) -> ParsedFeed:
     resp = safe_get(
         feed_url,
         timeout=_FEED_TIMEOUT,
-        headers={
-            'User-Agent': 'Downtify/podcasts (+https://github.com/henriquesebastiao/downtify)'
-        },
+        headers=_HTTP_HEADERS,
     )
     resp.raise_for_status()
     return parse_feed_bytes(resp.content, feed_url)
@@ -429,7 +438,7 @@ def _fetch_image_bytes(url: str) -> Optional[bytes]:
     if not url:
         return None
     try:
-        resp = safe_get(url, timeout=_FEED_TIMEOUT)
+        resp = safe_get(url, timeout=_FEED_TIMEOUT, headers=_HTTP_HEADERS)
         resp.raise_for_status()
         if len(resp.content) > _MAX_ARTWORK_BYTES:
             return None
@@ -710,6 +719,7 @@ def download_episode(
     with safe_stream(
         episode.enclosure_url,
         timeout=_DOWNLOAD_TIMEOUT,
+        headers=_HTTP_HEADERS,
     ) as resp:
         resp.raise_for_status()
         total = int(resp.headers.get('content-length') or 0)

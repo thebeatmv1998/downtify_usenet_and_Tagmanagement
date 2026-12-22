@@ -337,3 +337,6 @@ downtify-*.bundle
 
 # Windows test leftovers (trash-worker tests used to create these in cwd).
 /tmp*/
+
+# Crash dumps left by Git Bash / MSYS on Windows
+*.stackdump

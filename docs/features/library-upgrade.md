@@ -6,7 +6,7 @@ icon: lucide/wand-sparkles
 
 A library built up over time carries whatever each Downtify version could do when a track was downloaded: the smallest cover a source offered, no lyrics, tags without an album or a year, an album folder with no cover image. **Upgrade library** looks at what is already on disk and repairs only what is behind — no re-downloading, and nothing to sort out by hand.
 
-Open it from **Library → Upgrade library**.
+Open it from **Maintenance → Upgrade library**.
 
 ::: info Default upgrades only rewrite tags
 The default mode rewrites **artwork, lyrics and tags**. Optional [Deemix replacement](#deemix-recording-replacement) is a separate scan mode, disabled by default. Use [Replace audio](replace-audio.md) to choose a different version manually.
@@ -143,11 +143,11 @@ This differs from [existing-folder enrichment](external-library.md), which can k
 
 ## Why a normal upgrade doesn't replace audio
 
-## Why a normal upgrade doesn't replace audio
-
 Swapping the audio file a user already has is a different problem from rewriting its tags: it needs match confidence, a review step for uncertain matches, and every M3U, Navidrome playlist and catalog entry that points at the old filename has to follow it. Doing that half-way risks overwriting a good file with a worse one, so the per-track upgrade deliberately leaves the audio alone — [Merge split albums](#merge-split-albums) below is the one deliberate exception, and it asks first.
 
 Ordinary tag upgrades do not replace audio. The separate mode below requires exact recording metadata and reference publication; uncertain versions remain for manual review.
+
+Songs downloaded from YouTube are really about 128–160 kbps, even when saved as MP3 320: [Upgrade YouTube downloads](youtube-upgrade.md) replaces them with real copies from Soulseek.
 
 ## Deemix recording replacement
 

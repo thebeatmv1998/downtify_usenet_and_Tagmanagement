@@ -11,27 +11,60 @@ three times: the download queue is paused (and drained) before the
 scan, only files whose audio is proven identical to a library file are
 offered, and each one is checked again - same size and modification
 time, its library twin still there - right before it is removed.
+
+Duplicate songs are merged one group per job (``/duplicates/merge``) or
+many groups in one (``/duplicates/merge-many``). Each group is checked,
+relinked and its other copies removed on its own - one that can't be is
+skipped - and the work for the whole library (listings, the apps' sync
+list, playlist refresh, the leftover check) runs once per job.
+
+Incomplete albums (issue #724, see
+:mod:`downtify.doctor.incomplete_albums`):
+
+* ``POST /albums/scan`` (``{min_songs: 1|2|3, compilations}``) checks
+  every library album in scope as a job (kind ``albums``, ``/cancel``
+  stops it); its result, kept in ``GET /api/doctor`` under
+  ``last.albums``, is ``{scanned_at, scope, albums, counts, failed,
+  lookups, cancelled}`` - ``albums`` the incomplete ones closest to
+  complete first, each ``{key, artist, title, year, songs, cover_file,
+  owned, total, missing, editions, edition: {source, id, title, year,
+  cover_url, url, release_type}, missing_at}``. ``502``
+  ``albums_unreachable`` (as the job's error) when the catalogues can't
+  be reached.
+* ``POST /albums/download`` (``{albums: [{artist, album, edition:
+  {source, id}}]}``, albums the last check listed) queues the songs each
+  album still lacks, from its kept editions and tagged to join it, as
+  the admin: ``{queued, skipped_owned, albums, album_songs, failed,
+  job_ids}``.
+* ``POST /albums/ignore`` (``{albums: [{artist, album}]}``) and ``POST
+  /albums/ignore/reset``: "Not interested", and "List them again".
+
+The scan and the download answer ``409`` in library-only mode.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import os
 import secrets
 import threading
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
+from dataclasses import replace as replace_spec
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from loguru import logger
 from pydantic import BaseModel, Field
 
 from downtify.core.db.runtime import db_target
-from downtify.doctor import broken_songs
+from downtify.doctor import broken_songs, incomplete_albums
 from downtify.doctor.audio import AudioHashCache
 from downtify.doctor.core import (
     STATUS_VERIFIED,
@@ -59,20 +92,24 @@ from downtify.doctor.duplicate_merge import (
     MergePlan,
     MergeStores,
     finish_merge,
-    leftover_references,
+    leftovers_after,
     plan_merge,
     relink_duplicates,
 )
+from downtify.doctor.incomplete_albums import IgnoredAlbums
+from downtify.downloads import downloader
 from downtify.downloads.downloader import DOWNLOAD_EXECUTOR
 from downtify.downloads.queue import queue_pause
 from downtify.integrations.navidrome import (
     NavidromeClient,
     _effective_navidrome_settings,
 )
+from downtify.library import album_completion, library_only, user_folders
 from downtify.library.catalog import (
     AUDIO_EXTENSIONS,
     drop_library_listing_files,
     list_library_entries,
+    listing_for_request,
     resolve_library_file,
 )
 from downtify.library.delete import delete_library_file
@@ -80,14 +117,21 @@ from downtify.library.paths import SLSKD_LIBRARY_PREFIX, locate_library_file
 from downtify.library.paths_cache import invalidate_library_paths_cache
 from downtify.library.trash import TrashError
 from downtify.library.usage import duplicates
+from downtify.maintenance import coordinator as coordinator_module
+from downtify.maintenance import gate as maintenance_gate
+from downtify.maintenance import jobs
+from downtify.maintenance.coordinator import NotReady
 from downtify.metadata import deezer, spotify
 from downtify.playlists import m3u
 from downtify.playlists.identity import made_by_downtify, playlist_key
+from downtify.services import activity as activity_service
+from downtify.services import batches as batch_jobs
 from downtify.services import downloads as download_service
-from downtify.services import playlist_sync
+from downtify.services import playlist_sync, quota
 from downtify.services import settings as app_settings
 from downtify.services import state as app_state
 from downtify.services import usage as usage_service
+from downtify.services import user_folders as user_folder_service
 from downtify.upgrade.audio_formats import normalize_formats
 from downtify.upgrade.format_convert import (
     ConvertError,
@@ -96,6 +140,7 @@ from downtify.upgrade.format_convert import (
     target_bitrate,
 )
 from downtify.upgrade.format_convert import ffmpeg as format_ffmpeg
+from downtify.web import deps
 from downtify.web.admin_access import admin_user
 from downtify.web.routes import playlists as playlists_routes
 from downtify.web.routes import trash as trash_routes
@@ -112,6 +157,8 @@ EXAMPLES = 50
 REVIEW_GROUPS = 500
 #: Copies one merge may remove.
 MERGE_MAX = 20
+#: Groups one "merge many" may take (the page sends what it selected).
+MERGE_MANY_MAX = 5000
 
 _lock = threading.Lock()
 _job: dict[str, Any] = {}
@@ -127,6 +174,7 @@ _state: dict[str, Any] = {}
 _stale: set[str] = set()
 _hashes: Optional[AudioHashCache] = None
 _kept: Optional[KeptApart] = None
+_ignored: Optional[IgnoredAlbums] = None
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +203,13 @@ def _kept_apart() -> KeptApart:
     if _kept is None:
         _kept = KeptApart(db_target('doctor_dupes', _data_dir()))
     return _kept
+
+
+def _ignored_albums() -> IgnoredAlbums:
+    global _ignored
+    if _ignored is None:
+        _ignored = IgnoredAlbums(db_target('doctor_dupes', _data_dir()))
+    return _ignored
 
 
 def _busy() -> bool:
@@ -198,6 +253,62 @@ def _start(kind: str, work: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
 
     asyncio.get_running_loop().create_task(run())
     return _public_job()
+
+
+def when_free(start: Callable[[], dict[str, Any]]) -> Callable[[], Any]:
+    """*start*, but a Doctor that got busy meanwhile (another queued Doctor
+    job, or an slskd one that started at once) means "not ready yet": the
+    run stays in line instead of failing with ``doctor_busy``."""
+
+    def go() -> dict[str, Any]:
+        if _busy():
+            raise NotReady
+        return start()
+
+    return go
+
+
+def refuse_if_running(kind: str) -> None:
+    """409 ``doctor_busy`` only when this same job (a ``unique`` kind)
+    already runs, or when a busy Doctor has no maintenance line to wait
+    in. Any other request takes its turn, even while the Doctor runs
+    another job: only one library job runs at a time, and the others
+    wait. A request for a unique job that already waits joins that run
+    (its 202; the kind's ``merge`` keeps what both asked for)."""
+
+    busy = _busy()
+    coord = coordinator_module.coordinator
+    if coord is None:
+        if busy:
+            raise HTTPException(409, detail={'code': 'doctor_busy'})
+        return
+    spec = jobs.get(kind)
+    if spec is None or not spec.unique:
+        return
+    if busy and _job.get('kind') == kind.removeprefix('doctor_'):
+        raise HTTPException(409, detail={'code': 'doctor_busy'})
+
+
+async def _heavy(kind: str, options: Optional[dict[str, Any]] = None) -> Any:
+    """Start a Doctor job when the coordinator has a turn free, else queue
+    it (202). The start is made from *options* by the kind's ``build``
+    (registered at the end of this module), now or when its turn comes,
+    so a queued run starts the same way and checks again first. A busy
+    Doctor no longer refuses: the job waits its turn
+    (:func:`refuse_if_running` says when it still does)."""
+
+    refuse_if_running(kind)
+    return await maintenance_gate.run(kind, options=dict(options or {}))
+
+
+def _waiting(out: Any) -> bool:
+    """Whether a start answer is the 202 of a run waiting its turn."""
+
+    return isinstance(out, JSONResponse) and out.status_code == 202
+
+
+def _state_settings() -> dict[str, Any]:
+    return app_state.state.settings
 
 
 def _mark(kind: str, *, done: bool) -> None:
@@ -362,14 +473,18 @@ def _rescan(
 # ---------------------------------------------------------------------------
 
 
-@router.post('/scan')
-async def doctor_scan() -> dict[str, Any]:
-    """Look for everything the Doctor knows how to find. Changes nothing."""
-
+def health_starter() -> Callable[[], dict[str, Any]]:
     async def work(job: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(_health, job)
 
-    return _start('health', work)
+    return lambda: _start('health', work)
+
+
+@router.post('/scan')
+async def doctor_scan() -> Any:
+    """Look for everything the Doctor knows how to find. Changes nothing."""
+
+    return await _heavy('doctor_health')
 
 
 def _health(job: dict[str, Any]) -> dict[str, Any]:
@@ -386,7 +501,12 @@ def _health(job: dict[str, Any]) -> dict[str, Any]:
         referenced=referenced,
     )
     _step(job, 'duplicates')
-    dupes = duplicates(library, inputs['providers'], limit=None)
+    dupes = duplicates(
+        library,
+        inputs['providers'],
+        limit=None,
+        user_folders=user_folder_service.folders().values(),
+    )
     found_groups = m3u_duplicate_groups(infos)
     groups = _playlist_review(found_groups)
     report: dict[str, Any] = {
@@ -555,11 +675,7 @@ def _navidrome_health(infos: list[M3UInfo]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@router.post('/slskd/scan')
-async def slskd_scan() -> dict[str, Any]:
-    """Pause the queue, wait for running downloads, then check every
-    slskd leftover against the library. Deletes nothing."""
-
+def _slskd_scan_start() -> Callable[[], dict[str, Any]]:
     async def work(job: dict[str, Any]) -> dict[str, Any]:
         await _hold_queue(job)
         results = await asyncio.to_thread(_slskd_verify, job)
@@ -575,14 +691,41 @@ async def slskd_scan() -> dict[str, Any]:
             'expires_in': PAUSE_EXPIRY,
         }
 
-    return _start('slskd', work)
+    return lambda: _start('slskd', work)
+
+
+@router.post('/slskd/scan')
+async def slskd_scan_route() -> Any:
+    """Pause the queue, wait for running downloads, then check every
+    slskd leftover against the library. Deletes nothing. Takes its turn
+    with the other library jobs (also for the Doctor's AI helper)."""
+
+    return await _heavy('doctor_slskd')
+
+
+def _pauses_queue() -> bool:
+    hold = _state.get('hold')
+    return isinstance(hold, dict) and bool(hold.get('paused_by_doctor'))
+
+
+def _let_go_of_queue() -> None:
+    """The pause is the user's now: the hold ends without resuming."""
+
+    if _pauses_queue():
+        _state['hold']['paused_by_doctor'] = False
+
+
+download_service.register_pause_owner(
+    'doctor', _pauses_queue, _let_go_of_queue
+)
 
 
 async def _hold_queue(job: dict[str, Any]) -> None:
     paused_before = queue_pause.paused
+    # Before the pause: nobody may take it for the user's own.
+    _state['hold'] = {'paused_by_doctor': not paused_before}
     if not paused_before:
         await download_service.set_queue_paused(True)
-    _state['hold'] = {'paused_by_doctor': not paused_before}
     deadline = time.monotonic() + DRAIN_TIMEOUT
     while True:
         status = download_service.global_queue_status()
@@ -662,16 +805,15 @@ class Cleanup(BaseModel):
     files: list[str] = Field(default_factory=list, max_length=200_000)
 
 
-@router.post('/slskd/clean')
-async def slskd_clean(payload: Cleanup) -> dict[str, Any]:
-    """Delete verified leftovers from the last scan (all of them, or the
-    listed ones), resume the queue, and have Navidrome rescan."""
+def _slskd_clean_start(files: list[str]) -> Callable[[], dict[str, Any]]:
+    """The cleanup of *files* (all verified leftovers when empty), after
+    checking the last slskd check still stands."""
 
     results: dict[str, CopyResult] = _state.get('copies') or {}
     if not results:
         raise HTTPException(409, detail={'code': 'scan_first'})
     _require_fresh('slskd')
-    wanted = set(payload.files) or set(results)
+    wanted = set(files) or set(results)
     chosen = [
         r
         for name, r in results.items()
@@ -685,7 +827,17 @@ async def slskd_clean(payload: Cleanup) -> dict[str, Any]:
         outcome['navidrome'] = await asyncio.to_thread(_after_slskd_clean, job)
         return outcome
 
-    return _start('slskd_clean', work)
+    return lambda: _start('slskd_clean', work)
+
+
+@router.post('/slskd/clean')
+async def slskd_clean_route(payload: Cleanup) -> Any:
+    """Delete verified leftovers from the last scan (all of them, or the
+    listed ones), resume the queue, and have Navidrome rescan. Takes its
+    turn (also for the Doctor's AI helper)."""
+
+    _slskd_clean_start(payload.files)  # refuses now, as it always did
+    return await _heavy('doctor_slskd_clean', {'files': list(payload.files)})
 
 
 @router.post('/slskd/release')
@@ -843,25 +995,45 @@ def _group_for(
     return PlaylistGroup('manual:' + members[0].path, members, 'manual')
 
 
+def _safe_group(
+    paths: list[str],
+    infos: Optional[dict[str, M3UInfo]] = None,
+    *,
+    with_path: bool = False,
+) -> PlaylistGroup:
+    """The group of *paths*, refused when its playlists differ too much
+    to merge (slow: reads the M3U files)."""
+
+    group = _group_for(paths, infos)
+    if not group.safe():
+        detail: dict[str, Any] = {'code': 'playlists_differ'}
+        if with_path:
+            detail['path'] = group.keeper.path
+        detail['overlap'] = round(group.min_overlap(), 3)
+        raise HTTPException(400, detail=detail)
+    return group
+
+
+def _merge_start(paths: list[str]) -> Callable[[], dict[str, Any]]:
+    """The merge of one playlist's M3U files. The group is read again
+    inside the job, so a run that waited merges what is there now."""
+
+    _require_fresh('playlists')
+
+    async def work(job: dict[str, Any]) -> dict[str, Any]:
+        group = await asyncio.to_thread(_safe_group, paths)
+        return await asyncio.to_thread(_merge, job, group)
+
+    return lambda: _start('merge', work)
+
+
 @router.post('/playlists/merge')
-async def playlists_merge(payload: Merge) -> dict[str, Any]:
+async def playlists_merge(payload: Merge) -> Any:
     """Merge M3U files of one playlist, then tidy Navidrome to match."""
 
     _require_fresh('playlists')
-    group = await asyncio.to_thread(_group_for, payload.paths)
-    if not group.safe():
-        raise HTTPException(
-            400,
-            detail={
-                'code': 'playlists_differ',
-                'overlap': round(group.min_overlap(), 3),
-            },
-        )
-
-    async def work(job: dict[str, Any]) -> dict[str, Any]:
-        return await asyncio.to_thread(_merge, job, group)
-
-    return _start('merge', work)
+    await asyncio.to_thread(_safe_group, payload.paths)
+    return await _heavy('doctor_merge', {'paths': list(payload.paths)})
 
 
 class PlaylistDecisions(BaseModel):
@@ -872,28 +1044,19 @@ class PlaylistDecisions(BaseModel):
     apart: list[list[str]] = Field(default_factory=list, max_length=500)
 
 
-@router.post('/playlists/apply')
-async def playlists_apply(payload: PlaylistDecisions) -> dict[str, Any]:
-    """Keep the *apart* groups apart (they stop being listed), and merge
-    every *merge* group in one job: each is merged as by
-    ``/playlists/merge``, then Navidrome is tidied and rescanned once
-    for all of them, not once per playlist."""
+async def _decide_playlists(
+    payload: PlaylistDecisions,
+) -> tuple[list[PlaylistGroup], int, int]:
+    """Check the decisions, keep the *apart* groups apart and take the
+    decided groups off the page: ``(groups to merge, groups kept apart,
+    pairs kept apart)``."""
 
     _require_fresh('playlists')
     infos = {i.path: i for i in await asyncio.to_thread(_m3u_infos, _ctx())}
     groups: list[PlaylistGroup] = []
     seen: set[str] = set()
     for paths in payload.merge:
-        group = _group_for(paths, infos)
-        if not group.safe():
-            raise HTTPException(
-                400,
-                detail={
-                    'code': 'playlists_differ',
-                    'path': group.keeper.path,
-                    'overlap': round(group.min_overlap(), 3),
-                },
-            )
+        group = _safe_group(paths, infos, with_path=True)
         names = {m.path for m in group.members}
         if names & seen:
             raise HTTPException(
@@ -910,15 +1073,56 @@ async def playlists_apply(payload: PlaylistDecisions) -> dict[str, Any]:
     for names in apart:
         kept += await asyncio.to_thread(_kept_apart().keep, names)
     _settle_playlists([m.path for g in groups for m in g.members], apart)
-    if not groups:
-        return {'job': None, 'apart': len(apart), 'pairs': kept}
+    return groups, len(apart), kept
+
+
+def _playlists_start(
+    merge: list[list[str]], apart: int = 0
+) -> Callable[[], dict[str, Any]]:
+    """The merge of every group in *merge* in one job. The groups are
+    read again inside the job, so a run that waited merges what is there
+    now."""
+
+    _require_fresh('playlists')
+
+    def groups_now() -> list[PlaylistGroup]:
+        infos = {i.path: i for i in _m3u_infos(_ctx())}
+        return [_safe_group(p, infos, with_path=True) for p in merge]
 
     async def work(job: dict[str, Any]) -> dict[str, Any]:
+        groups = await asyncio.to_thread(groups_now)
         result = await asyncio.to_thread(_merge_many, job, groups)
-        result['apart'] = len(apart)
+        result['apart'] = apart
         return result
 
-    return {'job': _start('playlists', work), 'apart': len(apart)}
+    return lambda: _start('playlists', work)
+
+
+def _group_paths(groups: list[PlaylistGroup]) -> list[list[str]]:
+    return [[m.path for m in g.members] for g in groups]
+
+
+@router.post('/playlists/apply')
+async def playlists_apply_route(payload: PlaylistDecisions) -> Any:
+    """Keep the *apart* groups apart (they stop being listed), and merge
+    every *merge* group in one job: each is merged as by
+    ``/playlists/merge``, then Navidrome is tidied and rescanned once
+    for all of them, not once per playlist. The merge takes its turn
+    with the other library jobs: ``job`` is then null and the answer a
+    202 with ``waiting``."""
+
+    groups, apart, kept = await _decide_playlists(payload)
+    if not groups:
+        return {'job': None, 'apart': apart, 'pairs': kept}
+    out = await _heavy(
+        'doctor_playlists', {'merge': _group_paths(groups), 'apart': apart}
+    )
+    if _waiting(out):
+        body = json.loads(out.body)
+        return JSONResponse(
+            status_code=202, content={**body, 'job': None, 'apart': apart}
+        )
+    return {'job': out, 'apart': apart}
 
 
 @router.post('/playlists/apart/reset')
@@ -1112,10 +1316,10 @@ class NavidromeRepair(BaseModel):
     full_scan: bool = False
 
 
-@router.post('/navidrome/repair')
-async def navidrome_repair(payload: NavidromeRepair) -> dict[str, Any]:
-    """Delete playlists the last health check flagged (duplicates and
-    orphans only), optionally switch on M3U import, rescan, re-check."""
+def _navidrome_start(
+    payload: NavidromeRepair,
+) -> Callable[[], dict[str, Any]]:
+    """The repair, after checking it acts on the last health check."""
 
     _require_fresh('navidrome')
     flagged = _state.get('flagged') or set()
@@ -1128,7 +1332,17 @@ async def navidrome_repair(payload: NavidromeRepair) -> dict[str, Any]:
     async def work(job: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(_navidrome_repair, job, payload)
 
-    return _start('navidrome', work)
+    return lambda: _start('navidrome', work)
+
+
+@router.post('/navidrome/repair')
+async def navidrome_repair_route(payload: NavidromeRepair) -> Any:
+    """Delete playlists the last health check flagged (duplicates and
+    orphans only), optionally switch on M3U import, rescan, re-check.
+    Takes its turn (also for the Doctor's AI helper)."""
+
+    _navidrome_start(payload)  # refuses now, as it always did
+    return await _heavy('doctor_navidrome', payload.model_dump())
 
 
 def _navidrome_repair(job: dict[str, Any], payload: NavidromeRepair) -> dict:
@@ -1185,13 +1399,32 @@ class DuplicateMerge(BaseModel):
     remove: list[str] = Field(min_length=1, max_length=MERGE_MAX)
 
 
+class DuplicateMerges(BaseModel):
+    merges: list[DuplicateMerge] = Field(
+        min_length=1, max_length=MERGE_MANY_MAX
+    )
+
+
 class DuplicateFiles(BaseModel):
     files: list[str] = Field(min_length=2, max_length=MERGE_MAX + 1)
 
 
-def _same_group(files: list[str]) -> None:
+@dataclass
+class _GroupMerged:
+    """One duplicate group merged: its checked plan, the copies removed
+    and those that couldn't be, and whether they went to the trash."""
+
+    plan: MergePlan
+    stores: MergeStores
+    removed: list[str]
+    failed: list[dict[str, str]]
+    trash: bool
+
+
+def _same_group(files: list[str]) -> int:
     """Only files the last health check grouped together are merged or
-    kept apart: a stale page can't act on files it never saw grouped."""
+    kept apart: a stale page can't act on files it never saw grouped.
+    Their group's index in that check."""
 
     groups = _state.get('duplicates')
     if groups is None:
@@ -1199,6 +1432,7 @@ def _same_group(files: list[str]) -> None:
     found = {groups.get(norm(f)) for f in files}
     if None in found or len(found) != 1:
         raise HTTPException(409, detail={'code': 'dedupe_rescan'})
+    return found.pop()
 
 
 def _settle_review(gone: list[str], kept_apart: list[str]) -> None:
@@ -1250,19 +1484,43 @@ async def duplicates_keep_reset() -> dict[str, Any]:
 
 
 @router.post('/duplicates/merge')
-async def duplicates_merge(
-    payload: DuplicateMerge, request: Request
-) -> dict[str, Any]:
+async def duplicates_merge(payload: DuplicateMerge, request: Request) -> Any:
     """Keep *keep*, move every reference to the copies in *remove* onto
     it, then remove them - to the music trash when it is on."""
 
-    return start_dedupe(payload, admin_user(request))
+    return await dedupe_one(payload, admin_user(request))
 
 
-def start_dedupe(
+def _dedupe_start(
+    merges: list[DuplicateMerge],
+    user_id: int,
+    *,
+    many: bool,
+    grouped: bool = True,
+) -> Callable[[], dict[str, Any]]:
+    """The merge of *merges*: one group (*many* false) or several in one
+    job, after checking they act on the last health check."""
+
+    _require_fresh('duplicates')
+    if many:
+        _check_merges(merges)
+    elif grouped:
+        _same_group([merges[0].keep, *merges[0].remove])
+
+    async def work(job: dict[str, Any]) -> dict[str, Any]:
+        if many:
+            return await _merge_groups(job, merges, user_id)
+        return await _merge_duplicates(job, merges[0], user_id)
+
+    return lambda: _start('dedupe', work)
+
+
+async def dedupe_one(
     payload: DuplicateMerge, user_id: int, *, grouped: bool = True
-) -> dict[str, Any]:
-    """Start the merge of *payload* as the Doctor's job.
+) -> Any:
+    """The merge of *payload* as a Doctor job: started when it is its
+    turn, else queued (202). It is checked now (a refusal answers at
+    once) and again when it starts.
 
     *grouped* (the page): only copies the last health check put in one
     group. The AI helper passes ``False`` for copies it found itself (a
@@ -1270,17 +1528,157 @@ def start_dedupe(
     user approved; the merge's own checks still apply.
     """
 
+    _dedupe_start([payload], user_id, many=False, grouped=grouped)
+    return await _heavy(
+        'doctor_dedupe',
+        {
+            'merges': [payload.model_dump()],
+            'user_id': user_id,
+            'many': False,
+            'grouped': grouped,
+        },
+    )
+
+
+@router.post('/duplicates/merge-many')
+async def duplicates_merge_many(
+    payload: DuplicateMerges, request: Request
+) -> Any:
+    """Merge several groups in one Doctor job, each as
+    ``/duplicates/merge`` would; the library, its playlists and the apps
+    are updated once at the end. A group that can't be merged is
+    reported and skipped; ``/cancel`` stops between groups."""
+
     _require_fresh('duplicates')
-    if grouped:
-        _same_group([payload.keep, *payload.remove])
+    _check_merges(payload.merges)
+    user_id = admin_user(request)
+    return await _heavy(
+        'doctor_dedupe',
+        {
+            'merges': [m.model_dump() for m in payload.merges],
+            'user_id': user_id,
+            'many': True,
+        },
+    )
 
-    async def work(job: dict[str, Any]) -> dict[str, Any]:
-        return await _merge_duplicates(job, payload, user_id)
 
-    return _start('dedupe', work)
+def _check_merges(merges: list[DuplicateMerge]) -> None:
+    """Each merge keeps one copy of one group of the last health check,
+    and no file or group is in two of them."""
+
+    seen: set[str] = set()
+    for merge in merges:
+        keep = norm(merge.keep)
+        files = {norm(f) for f in merge.remove}
+        if keep in files:
+            raise HTTPException(
+                400, detail={'code': 'dedupe_invalid', 'file': keep}
+            )
+        files.add(keep)
+        twice = sorted(files & seen)
+        if twice:
+            raise HTTPException(
+                400, detail={'code': 'dedupe_twice', 'file': twice[0]}
+            )
+        seen |= files
+    groups: set[int] = set()
+    for merge in merges:
+        group = _same_group([merge.keep, *merge.remove])
+        if group in groups:
+            raise HTTPException(
+                400, detail={'code': 'dedupe_twice', 'file': norm(merge.keep)}
+            )
+        groups.add(group)
 
 
-def _merge_stores(ctx) -> MergeStores:
+def _quiet(_step: str) -> None:
+    """A group's own steps, unshown: a run of many shows its count."""
+
+
+async def _merge_groups(
+    job: dict[str, Any], merges: list[DuplicateMerge], user_id: int
+) -> dict[str, Any]:
+    done: list[_GroupMerged] = []
+    failed_groups: list[dict[str, str]] = []
+    handled = 0
+    for merge in merges:
+        if job.get('cancel'):
+            break
+        _step(job, 'dedupe_group', handled, len(merges))
+        handled += 1
+        group, failure = await _try_group(merge, user_id)
+        if group is not None:
+            done.append(group)
+        if failure is not None:
+            failed_groups.append(failure)
+    _step(job, 'dedupe_publish', handled, len(merges))
+    if any(group.trash and group.removed for group in done):
+        await _publish_trash()
+    after = (
+        await _after_dedupe(done)
+        if done
+        else {'playlists': [], 'leftovers': []}
+    )
+    merged = [group for group in done if group.removed]
+    return {
+        'merged': [
+            {'kept': group.plan.keep, 'removed': group.removed}
+            for group in merged
+        ],
+        'failed_groups': failed_groups,
+        'failed': [item for group in merged for item in group.failed],
+        'playlists': after['playlists'],
+        'trash': any(group.trash for group in done),
+        'leftovers': after['leftovers'],
+        'cancelled': handled < len(merges),
+        'left': len(merges) - handled,
+    }
+
+
+async def _try_group(
+    merge: DuplicateMerge, user_id: int
+) -> tuple[Optional[_GroupMerged], Optional[dict[str, str]]]:
+    """Merge one group of a run of many: the group merged, and what went
+    wrong - refused, stopped by an error, or none of its other copies
+    removed. The run goes on either way."""
+
+    keep = norm(merge.keep)
+    try:
+        group = await _merge_group(merge, user_id, _quiet, publish=False)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        code = detail.get('code') or 'doctor_failed'
+        return None, _failure(
+            keep, code, detail.get('file'), detail.get('reason')
+        )
+    except Exception as exc:
+        logger.exception('doctor: merging into {} failed', keep)
+        return None, _failure(keep, 'doctor_failed', '', str(exc)[:200])
+    if group.removed:
+        return group, None
+    # Moved onto the copy kept, but every other copy is still there: the
+    # group stays listed.
+    first = group.failed[0] if group.failed else {}
+    return group, _failure(
+        keep, 'dedupe_remove', first.get('file'), first.get('error')
+    )
+
+
+def _failure(keep: str, code: Any, file: Any, reason: Any) -> dict[str, str]:
+    return {
+        'keep': keep,
+        'code': str(code),
+        'file': str(file or ''),
+        'reason': str(reason or ''),
+    }
+
+
+def _merge_stores(ctx, *, youtube_upgrade: bool = True) -> MergeStores:
+    """The stores a merge rewrites. Without *youtube_upgrade* the
+    "Upgrade YouTube downloads" outcome stays on the old name (a
+    replacement by a better copy, not a duplicate: the upgrade records
+    its own outcome)."""
+
     if app_state.state.audio_replacements is None:
         raise HTTPException(503, detail={'code': 'doctor_not_ready'})
     return MergeStores(
@@ -1291,15 +1689,45 @@ def _merge_stores(ctx) -> MergeStores:
         playlist_hidden=app_state.state.playlist_hidden,
         file_providers=app_state.state.file_providers,
         playlist_catalog=app_state.state.playlist_catalog,
+        youtube_upgrade=(
+            app_state.state.youtube_upgrade if youtube_upgrade else None
+        ),
     )
 
 
 async def _merge_duplicates(
     job: dict[str, Any], payload: DuplicateMerge, user_id: int
 ) -> dict[str, Any]:
+    group = await _merge_group(payload, user_id, lambda step: _step(job, step))
+    after = await _after_dedupe([group])
+    return {
+        'kept': group.plan.keep,
+        'removed': group.removed,
+        'failed': group.failed,
+        'playlists': after['playlists'],
+        'trash': group.trash,
+        'leftovers': after['leftovers'],
+    }
+
+
+async def _merge_group(
+    payload: DuplicateMerge,
+    user_id: int,
+    step: Callable[[str], None],
+    *,
+    publish: bool = True,
+) -> _GroupMerged:
+    """Merge one group: check it, move every reference to the copy kept,
+    then remove the other copies. Raises :class:`HTTPException` (409)
+    with nothing changed when the group can't be merged.
+
+    What the whole library needs afterwards is :func:`_after_dedupe`'s,
+    once per job however many groups it merges; a run of many publishes
+    the music trash's change once too (*publish* ``False``)."""
+
     ctx = _ctx()
     stores = _merge_stores(ctx)
-    _step(job, 'dedupe_check')
+    step('dedupe_check')
     try:
         plan = await asyncio.to_thread(
             plan_merge, payload.keep, payload.remove, ctx
@@ -1308,58 +1736,82 @@ async def _merge_duplicates(
         raise HTTPException(
             409, detail={'code': exc.code, 'file': exc.file}
         ) from None
-    extras = [name for name, _path in plan.extras]
-    trash = app_state.state.library_trash
-    batch = ''
-    if trash is not None:
-        # Checked before anything moves: a copy the trash can't take
-        # (a folder it doesn't cover, a song playing) stops the merge.
-        try:
-            tracks = await asyncio.to_thread(
-                trash_routes._selection, trash_routes.Selection(files=extras)
-            )
-            batch = (await asyncio.to_thread(trash.preview, user_id, tracks))[
-                'confirmation'
-            ]
-        except TrashError as exc:
-            raise HTTPException(
-                409, detail={'code': 'dedupe_trash', 'reason': str(exc)}
-            ) from None
-    _step(job, 'dedupe_relink')
+    batch = await _trash_batch(plan, user_id)
+    step('dedupe_relink')
     try:
         await asyncio.to_thread(relink_duplicates, plan, stores)
     except MergeError as exc:
         raise HTTPException(
             409, detail={'code': exc.code, 'file': exc.file}
         ) from None
-    _step(job, 'dedupe_remove')
-    removed, failed = await _remove_copies(plan, ctx, user_id, batch)
+    step('dedupe_remove')
+    removed, failed = await _remove_copies(
+        plan, ctx, user_id, batch, publish=publish
+    )
     await asyncio.to_thread(finish_merge, plan, stores, removed)
     await asyncio.to_thread(_kept_apart().forget_files, removed)
-    # A fresh context: *ctx* was built before the copies went to the
-    # music trash, so its listing would still show them as library songs
-    # (and the apps' sync list would try to add them back).
-    await asyncio.to_thread(_publish_library, _ctx())
-    if plan.playlists:
-        await playlist_sync.schedule_playlist_refresh_after_delete(
-            set(plan.playlists)
+    return _GroupMerged(plan, stores, removed, failed, bool(batch))
+
+
+async def _trash_batch(plan: MergePlan, user_id: int) -> str:
+    """The music trash's confirmation for *plan*'s extra copies (``''``
+    while the trash is off)."""
+
+    trash = app_state.state.library_trash
+    if trash is None:
+        return ''
+    extras = [name for name, _path in plan.extras]
+    # Checked before anything moves: a copy the trash can't take (a
+    # folder it doesn't cover, a song playing) stops the merge.
+    try:
+        tracks = await asyncio.to_thread(
+            trash_routes._selection, trash_routes.Selection(files=extras)
         )
+        preview = await asyncio.to_thread(trash.preview, user_id, tracks)
+    except TrashError as exc:
+        raise HTTPException(
+            409, detail={'code': 'dedupe_trash', 'reason': str(exc)}
+        ) from None
+    return preview['confirmation']
+
+
+async def _after_dedupe(groups: list[_GroupMerged]) -> dict[str, Any]:
+    """What a merge job does once at the end, for every group it merged
+    (one at least): the library listings, hidden songs and the apps' sync
+    list see the change, the playlists the merges touched are refreshed,
+    and nothing may still name a removed copy."""
+
+    removed = [name for group in groups for name in group.removed]
+    playlists = {name for group in groups for name in group.plan.playlists}
+    # A fresh context: the groups' were built before the copies went to
+    # the music trash, so its listing would still show them as library
+    # songs (and the apps' sync list would try to add them back).
+    await asyncio.to_thread(_publish_library, _ctx())
+    if playlists:
+        await playlist_sync.schedule_playlist_refresh_after_delete(playlists)
     await playlists_routes.announce_playlists_changed()
-    leftovers = await asyncio.to_thread(leftover_references, plan, stores)
+    leftovers = await asyncio.to_thread(
+        leftovers_after, [group.plan for group in groups], groups[0].stores
+    )
     _settle_review(removed, [])
-    return {
-        'kept': plan.keep,
-        'removed': removed,
-        'failed': failed,
-        'playlists': sorted(plan.playlists),
-        'trash': bool(batch),
-        'leftovers': leftovers,
-    }
+    return {'playlists': sorted(playlists), 'leftovers': leftovers}
+
+
+async def _publish_trash() -> None:
+    """The music trash took copies: listings drop them, its worker
+    starts moving them."""
+
+    await trash_routes.publish_changes()
+    trash_routes.wake_worker()
 
 
 async def _remove_copies(
-    plan: MergePlan, ctx, user_id: int, batch: str
+    plan: MergePlan, ctx, user_id: int, batch: str, *, publish: bool = True
 ) -> tuple[list[str], list[dict[str, str]]]:
+    """Remove *plan*'s extra copies: to the music trash with its
+    confirmation *batch* (*publish*: and tell the library now), else for
+    good."""
+
     extras = [name for name, _path in plan.extras]
     if batch:
         trash = app_state.state.library_trash
@@ -1367,8 +1819,8 @@ async def _remove_copies(
             await asyncio.to_thread(trash.confirm, user_id, batch)
         except TrashError as exc:
             return [], [{'file': f, 'error': str(exc)} for f in extras]
-        await trash_routes.publish_changes()
-        trash_routes.wake_worker()
+        if publish:
+            await _publish_trash()
         return extras, []
     removed, failed = [], []
     for name in extras:
@@ -1420,19 +1872,31 @@ class FormatConvert(BaseModel):
     files: list[str] = Field(min_length=1, max_length=CONVERT_MAX)
 
 
-@router.post('/formats/scan')
-async def formats_scan(payload: FormatScan) -> dict[str, Any]:
-    """List the library files in *formats* (FLAC, WAV, …) with their size
-    and the size they would have as MP3s. Changes nothing."""
+def formats_starter(
+    chosen: Optional[list[str]] = None,
+) -> tuple[Callable[[], dict[str, Any]], dict[str, Any]]:
+    """The start of a formats scan, and its options for the history.
+    With no *chosen* formats the saved ``avoid_formats`` are scanned."""
 
-    formats = normalize_formats(payload.formats)
+    if chosen is None:
+        chosen = list(_state_settings().get('avoid_formats') or [])
+    formats = normalize_formats(chosen)
     if not formats:
         raise HTTPException(400, detail={'code': 'formats_none'})
 
     async def work(job: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(_formats_found, job, formats)
 
-    return _start('formats', work)
+    return lambda: _start('formats', work), {'formats': formats}
+
+
+@router.post('/formats/scan')
+async def formats_scan(payload: FormatScan) -> Any:
+    """List the library files in *formats* (FLAC, WAV, …) with their size
+    and the size they would have as MP3s. Changes nothing."""
+
+    options = formats_starter(payload.formats)[1]
+    return await _heavy('doctor_formats', options)
 
 
 def _formats_found(job: dict[str, Any], formats: list[str]) -> dict[str, Any]:
@@ -1440,7 +1904,7 @@ def _formats_found(job: dict[str, Any], formats: list[str]) -> dict[str, Any]:
     _step(job, 'library')
     inputs = usage_service.usage_library_inputs(ctx)
     infos = _m3u_infos(ctx)
-    library, _leftovers = working_copy_rows(
+    library, leftovers = working_copy_rows(
         inputs['entries'],
         sources=inputs['sources'],
         slskd_in_place=inputs['slskd_in_place'],
@@ -1448,6 +1912,10 @@ def _formats_found(job: dict[str, Any], formats: list[str]) -> dict[str, Any]:
     )
     bitrate = target_bitrate(app_state.state.settings)
     files = files_in_formats(library, formats, bitrate)
+    # Copies in slskd's folder are leftovers, not library songs: the
+    # Library page counts them, this list doesn't (the slskd leftovers
+    # section removes them). The page says how many there are.
+    extra = files_in_formats(leftovers, formats, bitrate)
     _state['formats'] = {f['file'] for f in files}
     return {
         'scanned_at': _now(),
@@ -1459,21 +1927,30 @@ def _formats_found(job: dict[str, Any], formats: list[str]) -> dict[str, Any]:
         'bytes': sum(f['size'] for f in files),
         'estimated': sum(f['estimated'] for f in files),
         'files': files,
+        'leftovers': len(extra),
+        'leftover_bytes': sum(f['size'] for f in extra),
     }
 
 
 @router.post('/formats/convert')
-async def formats_convert(
-    payload: FormatConvert, request: Request
-) -> dict[str, Any]:
+async def formats_convert(payload: FormatConvert, request: Request) -> Any:
     """Convert *files* (from the last format scan) to MP3 at the
     Downloads quality: each new MP3 takes over the old file's playlists,
     likes and watches, and the old file goes to the music trash when it
     is on (as a duplicate merge does)."""
 
+    files = _convertible(payload.files)
+    user_id = admin_user(request)
+    return await _heavy('doctor_convert', {'files': files, 'user_id': user_id})
+
+
+def _convertible(chosen: list[str]) -> list[str]:
+    """*chosen* (deduplicated), refused unless the last format scan
+    listed them all and ffmpeg is there."""
+
     _require_fresh('formats')
     known = _state.get('formats') or set()
-    files = list(dict.fromkeys(norm(f) for f in payload.files if norm(f)))
+    files = list(dict.fromkeys(norm(f) for f in chosen if norm(f)))
     unknown = [f for f in files if f not in known]
     if unknown or not files:
         raise HTTPException(
@@ -1486,12 +1963,18 @@ async def formats_convert(
         )
     if not format_ffmpeg():
         raise HTTPException(503, detail={'code': 'convert_no_ffmpeg'})
-    user_id = admin_user(request)
+    return files
+
+
+def _convert_start(
+    chosen: list[str], user_id: int
+) -> Callable[[], dict[str, Any]]:
+    files = _convertible(chosen)
 
     async def work(job: dict[str, Any]) -> dict[str, Any]:
         return await _convert_files(job, files, user_id)
 
-    return _start('convert', work)
+    return lambda: _start('convert', work)
 
 
 def _mp3_name(name: str) -> str:
@@ -1507,33 +1990,39 @@ async def _convert_files(
     failed: list[dict[str, str]] = []
     playlists: set[str] = set()
     trash = app_state.state.library_trash
-    for index, name in enumerate(files):
-        if job.get('cancel'):
-            break
-        _step(job, 'convert', index, len(files))
-        ctx = _ctx()
-        try:
-            done = await _convert_one(name, ctx, bitrate, trash, user_id)
-        except _Skip as exc:
-            failed.append({'file': name, 'error': exc.code})
-            continue
-        converted.append(done)
-        playlists.update(done.pop('playlists'))
-    _step(job, 'convert_publish', len(files), len(files))
-    if converted:
-        if trash is not None:
-            await trash_routes.publish_changes()
-            trash_routes.wake_worker()
-        gone = [c['file'] for c in converted]
-        await asyncio.to_thread(_kept_apart().forget_files, gone)
-        await asyncio.to_thread(_publish_library, _ctx())
-        if playlists:
-            await playlist_sync.schedule_playlist_refresh_after_delete(
-                playlists
-            )
-        await playlists_routes.announce_playlists_changed()
-    done_names = {c['file'] for c in converted}
-    _state['formats'] = (_state.get('formats') or set()) - done_names
+    try:
+        for index, name in enumerate(files):
+            if job.get('cancel'):
+                break
+            _step(job, 'convert', index, len(files))
+            try:
+                ctx = _ctx()
+                done = await _convert_one(name, ctx, bitrate, trash, user_id)
+            except _Skip as exc:
+                failed.append({'file': name, 'error': exc.code})
+                continue
+            except Exception as exc:
+                # One file the steps above didn't foresee (a locked
+                # database, a file that vanished mid-way...) is that
+                # file's failure: the run goes on with the next one, as
+                # it does for a file ffmpeg can't read.
+                logger.exception('doctor: converting {} failed', name)
+                failed.append({
+                    'file': name,
+                    'error': 'convert_error',
+                    'message': f'{type(exc).__name__}: {exc}'[:300],
+                })
+                continue
+            converted.append(done)
+            playlists.update(done.pop('playlists'))
+    finally:
+        # Even a run that ends early publishes what it converted, so the
+        # library, the trash and the playlists show the new MP3s.
+        _step(job, 'convert_publish', len(files), len(files))
+        if converted:
+            await _publish_converted(converted, playlists, trash)
+        done_names = {c['file'] for c in converted}
+        _state['formats'] = (_state.get('formats') or set()) - done_names
     return {
         'converted': converted,
         'failed': failed,
@@ -1544,6 +2033,27 @@ async def _convert_files(
         'bytes_before': sum(c['size_before'] for c in converted),
         'bytes_after': sum(c['size_after'] for c in converted),
     }
+
+
+async def _publish_converted(
+    converted: list[dict[str, Any]], playlists: set[str], trash
+) -> None:
+    if trash is not None:
+        await trash_routes.publish_changes()
+        trash_routes.wake_worker()
+    gone = [c['file'] for c in converted]
+    await asyncio.to_thread(_kept_apart().forget_files, gone)
+    await asyncio.to_thread(_publish_library, _ctx())
+    if playlists:
+        await playlist_sync.schedule_playlist_refresh_after_delete(playlists)
+    await playlists_routes.announce_playlists_changed()
+
+
+#: Why the music trash refused a file, when the reason isn't its folder.
+_TRASH_SKIPS = {
+    'track_is_playing': 'convert_playing',
+    'library_task_active': 'convert_busy',
+}
 
 
 class _Skip(Exception):
@@ -1562,6 +2072,13 @@ async def _convert_one(
     if source is None or not source.is_file():
         raise _Skip('missing')
     size_before = source.stat().st_size
+    if trash is not None:
+        # The trash would refuse the original afterwards: say so before
+        # spending a conversion on it.
+        try:
+            trash_routes.ensure_idle([name])
+        except TrashError as exc:
+            raise _Skip(_TRASH_SKIPS.get(str(exc), 'convert_trash')) from None
     try:
         target = await asyncio.to_thread(convert_to_mp3, source, bitrate)
     except ConvertError as exc:
@@ -1599,12 +2116,15 @@ async def _hand_over(
     music trash when it is on. The playlists changed. Raises
     :class:`_Skip` after *undo* when nothing was changed yet."""
 
-    stores = _merge_stores(ctx)
     try:
+        stores = _merge_stores(ctx)
         plan = await asyncio.to_thread(plan_merge, new_name, [name], ctx)
     except MergeError as exc:
         undo()
         raise _Skip(exc.code) from None
+    except Exception:
+        undo()
+        raise
     batch = ''
     if trash is not None:
         try:
@@ -1614,9 +2134,12 @@ async def _hand_over(
             batch = (await asyncio.to_thread(trash.preview, user_id, tracks))[
                 'confirmation'
             ]
-        except TrashError:
+        except TrashError as exc:
             undo()
-            raise _Skip('convert_trash') from None
+            raise _Skip(_TRASH_SKIPS.get(str(exc), 'convert_trash')) from None
+        except Exception:
+            undo()
+            raise
     try:
         await asyncio.to_thread(relink_duplicates, plan, stores)
     except MergeError as exc:
@@ -1679,27 +2202,49 @@ def _downloads_root() -> Path:
     return Path(dl.download_dir)
 
 
-@router.post('/broken/scan')
-async def broken_scan() -> dict[str, Any]:
-    """List the songs in the downloads folder that don't play (empty, or
-    not readable as audio) and the pieces unfinished downloads left
-    (``.part``, ``.ytdl``, ``.webm``...). Changes nothing."""
+class BrokenScan(BaseModel):
+    #: Also decode every song once (ffmpeg), to find the ones that read
+    #: but play damaged. Slow: hours on a big library on a small server.
+    thorough: bool = False
 
+
+def broken_starter(
+    thorough: bool = False,
+) -> Callable[[], dict[str, Any]]:
     root = _downloads_root()
+    if thorough and not downloader.can_decode_check():
+        raise HTTPException(503, detail={'code': 'broken_no_ffmpeg'})
 
     async def work(job: dict[str, Any]) -> dict[str, Any]:
-        return await asyncio.to_thread(_broken_found, job, root)
+        return await asyncio.to_thread(_broken_found, job, root, thorough)
 
-    return _start('broken', work)
+    return lambda: _start('broken', work)
 
 
-def _broken_found(job: dict[str, Any], root: Path) -> dict[str, Any]:
+@router.post('/broken/scan')
+async def broken_scan(payload: Optional[BrokenScan] = None) -> Any:
+    """List the songs in the downloads folder that don't play (empty, or
+    not readable as audio) and the pieces unfinished downloads left
+    (``.part``, ``.ytdl``, ``.webm``...). With ``thorough`` every song
+    is also decoded once, and those that decode clearly short of their
+    stated length or with many errors are listed too. Changes nothing."""
+
+    thorough = bool(payload and payload.thorough)
+    broken_starter(thorough)  # refuses now (no ffmpeg), as it always did
+    return await _heavy('doctor_broken', {'thorough': thorough})
+
+
+def _broken_found(
+    job: dict[str, Any], root: Path, thorough: bool = False
+) -> dict[str, Any]:
     _step(job, 'broken_list')
+    step = 'broken_decode' if thorough else 'broken_read'
     found, leftovers = broken_songs.scan(
         root,
         now=time.time(),
-        progress=lambda done, total: _step(job, 'broken_read', done, total),
+        progress=lambda done, total: _step(job, step, done, total),
         should_stop=lambda: bool(job.get('cancel')),
+        decode=downloader.audio_damage if thorough else None,
     )
     index = app_state.state.track_index
     files = []
@@ -1714,15 +2259,21 @@ def _broken_found(job: dict[str, Any], root: Path) -> dict[str, Any]:
             'file': item.file,
             'size': item.size,
             'reason': item.reason,
+            # What decoding found, for a damaged song ('' otherwise).
+            'detail': item.detail,
             # Whether Downtify can tell which song it is (to download it
             # again): its own record of the file, else tags, else name.
             'known': known,
         })
     _state['broken'] = {f['file'] for f in files}
+    _state['damaged'] = {
+        f['file'] for f in files if f['reason'] == broken_songs.REASON_DAMAGED
+    }
     _state['leftovers'] = {f.file for f in leftovers}
     return {
         'scanned_at': _now(),
         'cancelled': bool(job.get('cancel')),
+        'thorough': thorough,
         'count': len(files),
         'files': files,
         'leftovers': [{'file': f.file, 'size': f.size} for f in leftovers],
@@ -1752,9 +2303,7 @@ def _known_only(section: str, files: list[str]) -> list[str]:
 
 
 @router.post('/broken/redownload')
-async def broken_redownload(
-    payload: BrokenFiles, request: Request
-) -> dict[str, Any]:
+async def broken_redownload(payload: BrokenFiles, request: Request) -> Any:
     """Download *files* (from the last broken-song scan) again, the way
     any song downloads (your sources, in your order). Each new file takes
     over the broken one's playlists, likes and watches, and the broken
@@ -1762,13 +2311,23 @@ async def broken_redownload(
     download keeps its file as it was."""
 
     files = _known_only('broken', payload.files)
-    root = _downloads_root()
+    _downloads_root()
     user_id = admin_user(request)
+    return await _heavy(
+        'doctor_redownload', {'files': files, 'user_id': user_id}
+    )
+
+
+def _redownload_start(
+    chosen: list[str], user_id: int
+) -> Callable[[], dict[str, Any]]:
+    files = _known_only('broken', chosen)
+    root = _downloads_root()
 
     async def work(job: dict[str, Any]) -> dict[str, Any]:
         return await _redownload_files(job, root, files, user_id)
 
-    return _start('redownload', work)
+    return lambda: _start('redownload', work)
 
 
 async def _redownload_files(
@@ -1818,6 +2377,10 @@ def _subdir_for(
     playlist folder, say), else ``None`` (where it downloads now)."""
 
     parent = source.parent.relative_to(root).as_posix()
+    own = user_folders.song_folder(song)
+    if own and user_folders.in_folder(f'{parent}/x', own):
+        # In an account's own folder: the song names that folder already.
+        parent = parent.split('/', 1)[1] if '/' in parent else ''
     options: list[Optional[str]] = [] if parent in {'', '.'} else [parent]
     for subdir in [*options, None]:
         try:
@@ -1839,7 +2402,14 @@ async def _redownload_one(
     source = root / name
     if not source.is_file():
         raise _Skip('missing')
-    if not broken_songs.broken_reason(source):
+    if not broken_songs.broken_reason(source) and not (
+        # A damaged song reads fine: decode it again to be sure it still
+        # is (it may have been replaced since the scan).
+        name in (_state.get('damaged') or set())
+        and await asyncio.to_thread(
+            broken_songs.damage, source, downloader.audio_damage
+        )
+    ):
         raise _Skip('broken_plays')
     index = app_state.state.track_index
     spotify_id = index.spotify_id_for_filename(name) if index else None
@@ -1852,6 +2422,9 @@ async def _redownload_one(
     )
     if song is None:
         raise _Skip('broken_unknown')
+    if user_folder_service.owner_of(name) is not None:
+        # Back into the account's own folder it was in (issue #695).
+        song = user_folders.with_folder(song, user_folders.top_folder(name))
     subdir = await asyncio.to_thread(_subdir_for, dl, song, source, root)
     # Set aside, so the download doesn't take the broken file for the
     # song being there already.
@@ -1885,17 +2458,23 @@ async def _redownload_one(
 
 
 @router.post('/broken/leftovers/clean')
-async def broken_leftovers_clean(payload: BrokenFiles) -> dict[str, Any]:
+async def broken_leftovers_clean(payload: BrokenFiles) -> Any:
     """Remove *files* (leftovers of unfinished downloads from the last
     scan) for good: they are pieces of downloads, never a song."""
 
     files = _known_only('leftovers', payload.files)
+    _downloads_root()
+    return await _heavy('doctor_leftovers_clean', {'files': files})
+
+
+def _leftovers_start(chosen: list[str]) -> Callable[[], dict[str, Any]]:
+    files = _known_only('leftovers', chosen)
     root = _downloads_root()
 
     async def work(job: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(_clean_leftovers, job, root, files)
 
-    return _start('leftovers_clean', work)
+    return lambda: _start('leftovers_clean', work)
 
 
 def _clean_leftovers(
@@ -1920,3 +2499,501 @@ def _clean_leftovers(
         freed += size
     _state['leftovers'] = (_state.get('leftovers') or set()) - set(removed)
     return {'removed': removed, 'bytes': freed}
+
+
+# ---------------------------------------------------------------------------
+# Incomplete albums
+# ---------------------------------------------------------------------------
+
+
+class AlbumsScan(BaseModel):
+    #: Only albums with at least this many songs in the library.
+    min_songs: int = Field(1, ge=1, le=max(incomplete_albums.MIN_SONGS))
+    #: Compilations ("Various Artists") too.
+    compilations: bool = False
+
+
+class AlbumRef(BaseModel):
+    artist: str = Field(min_length=1, max_length=1000)
+    album: str = Field(min_length=1, max_length=1000)
+
+
+class AlbumEdition(BaseModel):
+    source: str = Field(min_length=1, max_length=40)
+    id: str = Field(min_length=1, max_length=200)
+
+
+class AlbumPick(AlbumRef):
+    #: The edition to complete it from; the check's pick by default.
+    edition: Optional[AlbumEdition] = None
+
+
+class AlbumsDownload(BaseModel):
+    albums: list[AlbumPick] = Field(
+        min_length=1, max_length=incomplete_albums.LIST_MAX
+    )
+
+
+class AlbumsIgnore(BaseModel):
+    albums: list[AlbumRef] = Field(
+        min_length=1, max_length=incomplete_albums.LIST_MAX
+    )
+
+
+@router.post('/albums/scan', dependencies=[Depends(deps.library_only_guard)])
+async def albums_scan(payload: Optional[AlbumsScan] = None) -> Any:
+    """Look every library album in scope up (Deezer, else YouTube
+    Music) and list those missing songs. Changes nothing."""
+
+    payload = payload or AlbumsScan()
+    return await _heavy('doctor_albums', payload.model_dump())
+
+
+def _albums_start(
+    min_songs: int = 1, compilations: bool = False
+) -> Callable[[], dict[str, Any]]:
+    scope = incomplete_albums.Scope(
+        min_songs=min_songs, compilations=compilations
+    )
+
+    async def work(job: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(_albums_found, job, scope)
+        except incomplete_albums.CataloguesUnreachable:
+            raise HTTPException(
+                502, detail={'code': 'albums_unreachable'}
+            ) from None
+
+    return lambda: _start('albums', work)
+
+
+def _albums_found(
+    job: dict[str, Any], scope: incomplete_albums.Scope
+) -> dict[str, Any]:
+    began = time.monotonic()
+    _step(job, 'albums_list')
+    store = app_state.state.album_editions
+    # Library-only mode waits for the check, as for any external lookup.
+    with library_only.policy.external(app_state.state.settings):
+        result = incomplete_albums.check_albums(
+            listing_for_request(_ctx()),
+            scope=scope,
+            ignored=_ignored_albums().keys(),
+            store=store,
+            progress=lambda done, total: _step(
+                job, 'albums_check', done, total
+            ),
+            should_stop=lambda: bool(job.get('cancel')),
+        )
+    if store is not None:
+        store.prune()
+    counts, lookups = result['counts'], result['lookups']
+    logger.info(
+        'doctor: albums checked={} incomplete={} looked_up={} kept={} '
+        'requests={} failed={} in {:.1f}s',
+        counts['in_scope'] - counts['ignored'] - counts['left'],
+        counts['incomplete'],
+        lookups['looked_up'],
+        lookups['kept'],
+        lookups['requests'],
+        counts['failed'],
+        time.monotonic() - began,
+    )
+    return {'scanned_at': _now(), **result}
+
+
+def _last_albums() -> dict[str, Any]:
+    return (_last.get('albums') or {}).get('result') or {}
+
+
+def _settle_albums(gone: set[str]) -> None:
+    """Take albums the admin isn't interested in out of the last check's
+    list, so the page doesn't need a new check."""
+
+    last = _last_albums()
+    if not last:
+        return
+    kept = [a for a in last.get('albums') or [] if a['key'] not in gone]
+    removed = len(last.get('albums') or []) - len(kept)
+    last['albums'] = kept
+    counts = last.get('counts') or {}
+    counts['incomplete'] = max(0, counts.get('incomplete', 0) - removed)
+    counts['ignored'] = counts.get('ignored', 0) + removed
+
+
+@router.post('/albums/ignore')
+async def albums_ignore(payload: AlbumsIgnore) -> dict[str, Any]:
+    """Not interested: the albums leave the list, and later checks skip
+    them until ``/albums/ignore/reset``."""
+
+    pairs = [(a.artist, a.album) for a in payload.albums]
+    added = await asyncio.to_thread(_ignored_albums().ignore, pairs)
+    _settle_albums({incomplete_albums.identity(*pair) for pair in pairs})
+    return {'ignored': added}
+
+
+@router.post('/albums/ignore/reset')
+async def albums_ignore_reset() -> dict[str, Any]:
+    """List every album again (on the next check)."""
+
+    return {'forgotten': await asyncio.to_thread(_ignored_albums().forget)}
+
+
+@router.post(
+    '/albums/download', dependencies=[Depends(deps.library_only_guard)]
+)
+async def albums_download(
+    payload: AlbumsDownload, request: Request
+) -> dict[str, Any]:
+    """Queue the songs each album (from the last check's list) still
+    lacks, from its kept editions, tagged to join the album - as the
+    Complete album dialog queues them, for the admin. What the library
+    has is worked out again first: songs downloaded since the check are
+    skipped (``skipped_owned``). An album that can't be completed from
+    what was kept is listed in ``failed`` with the reason."""
+
+    if app_state.state.downloader is None:
+        raise HTTPException(500, detail={'code': 'doctor_no_downloader'})
+    listed = {row['key']: row for row in _last_albums().get('albums') or []}
+    if not listed:
+        raise HTTPException(
+            409, detail={'code': 'rescan_first', 'section': 'albums'}
+        )
+    await quota.ensure_storage_quota(request)
+    user_id = admin_user(request)
+    plan = await asyncio.to_thread(_albums_to_queue, payload.albums, listed)
+    job_ids: list[str] = []
+    if plan['songs']:
+        queued = await batch_jobs.submit_playlist_batch(
+            plan['songs'],
+            '',
+            generate_m3u=False,
+            user_id=user_id,
+            queued_by='doctor',
+        )
+        job_ids = queued['job_ids']
+        await activity_service.log_activity(
+            request,
+            'download',
+            ', '.join(plan['names'][:3])[:200],
+            {'songs': len(plan['songs']), 'albums': len(plan['names'])},
+        )
+        for key, count in plan['queued'].items():
+            listed[key]['queued'] = count
+    return {
+        'queued': len(plan['songs']),
+        'skipped_owned': plan['skipped_owned'],
+        'albums': len(plan['queued']),
+        # Songs queued per album (by the check's ``key``).
+        'album_songs': plan['queued'],
+        'failed': plan['failed'],
+        'job_ids': job_ids,
+    }
+
+
+def _albums_to_queue(
+    picks: list[AlbumPick], listed: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    albums = {
+        incomplete_albums.identity(*_album_names(rows)): rows
+        for rows in album_completion.library_albums(
+            listing_for_request(_ctx())
+        )
+    }
+    plan: dict[str, Any] = {
+        'songs': [],
+        'queued': {},
+        'names': [],
+        'failed': [],
+        'skipped_owned': 0,
+    }
+    seen: set[str] = set()
+    for pick in picks:
+        key = incomplete_albums.identity(pick.artist, pick.album)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            missing, skipped = _album_missing(
+                pick, listed.get(key), albums.get(key)
+            )
+        except _Skip as exc:
+            plan['failed'].append({
+                'artist': pick.artist,
+                'album': pick.album,
+                'error': exc.code,
+            })
+            continue
+        plan['skipped_owned'] += skipped
+        if missing:
+            row = listed[key]
+            plan['songs'].extend(missing)
+            plan['queued'][key] = len(missing)
+            plan['names'].append(f'{row["artist"]} - {row["title"]}')
+    return plan
+
+
+def _album_missing(
+    pick: AlbumPick,
+    row: Optional[dict[str, Any]],
+    rows: Optional[list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], int]:
+    """The songs to queue for *pick* (the check's *row*, the library
+    album's *rows*) and how many the check found missing that the library
+    has by now. Raises :class:`_Skip` with the reason it can't."""
+
+    if row is None:
+        raise _Skip('albums_not_listed')
+    if not rows:
+        raise _Skip('albums_not_in_library')
+    editions = album_completion.kept_editions(
+        row['artist'], row['title'], app_state.state.album_editions
+    )
+    if editions is None:
+        raise _Skip('albums_check_again')
+    picked = row['edition']
+    wanted = pick.edition or AlbumEdition(
+        source=picked['source'], id=picked['id']
+    )
+    try:
+        missing, owned = incomplete_albums.missing_songs(
+            rows, editions, wanted.source, wanted.id
+        )
+    except incomplete_albums.EditionUnknown:
+        raise _Skip('albums_edition_unknown') from None
+    if (wanted.source, wanted.id) != (picked['source'], str(picked['id'])):
+        return missing, 0
+    return missing, len(set(row.get('missing_at') or ()) & set(owned))
+
+
+def _album_names(rows: list[dict[str, Any]]) -> tuple[str, str]:
+    summary = album_completion.album_summary(rows)
+    return summary['artist'], summary['title']
+
+
+# ---------------------------------------------------------------------------
+# The Doctor's jobs on the maintenance line
+# ---------------------------------------------------------------------------
+
+
+def _list(options: dict[str, Any], key: str) -> list[Any]:
+    """A saved list option; a run saved without it cannot be made again
+    (runs queued before the list was saved kept only its length)."""
+
+    value = options.get(key)
+    if not isinstance(value, list):
+        raise jobs.CannotRebuild(f'The saved run has no {key}')
+    return value
+
+
+def _user(options: dict[str, Any]) -> int:
+    return int(options.get('user_id') or 0)
+
+
+def _build_doctor_health(options: dict[str, Any]) -> Callable[[], Any]:
+    return health_starter()
+
+
+def _build_doctor_formats(options: dict[str, Any]) -> Callable[[], Any]:
+    return formats_starter(options.get('formats'))[0]
+
+
+def _build_doctor_convert(options: dict[str, Any]) -> Callable[[], Any]:
+    return _convert_start(_list(options, 'files'), _user(options))
+
+
+def _build_doctor_broken(options: dict[str, Any]) -> Callable[[], Any]:
+    return broken_starter(bool(options.get('thorough')))
+
+
+def _build_doctor_slskd(options: dict[str, Any]) -> Callable[[], Any]:
+    return _slskd_scan_start()
+
+
+def _build_doctor_slskd_clean(options: dict[str, Any]) -> Callable[[], Any]:
+    return _slskd_clean_start(list(options.get('files') or []))
+
+
+def _build_doctor_navidrome(options: dict[str, Any]) -> Callable[[], Any]:
+    return _navidrome_start(NavidromeRepair(**options))
+
+
+def _build_doctor_dedupe(options: dict[str, Any]) -> Callable[[], Any]:
+    merges = [DuplicateMerge(**m) for m in _list(options, 'merges')]
+    if not merges:
+        raise jobs.CannotRebuild('The saved run has no merges')
+    return _dedupe_start(
+        merges,
+        _user(options),
+        many=bool(options.get('many')),
+        # Runs saved before it was kept were the page's (grouped) merges.
+        grouped=options.get('grouped', True) is not False,
+    )
+
+
+def _build_doctor_redownload(options: dict[str, Any]) -> Callable[[], Any]:
+    return _redownload_start(_list(options, 'files'), _user(options))
+
+
+def _build_doctor_leftovers_clean(
+    options: dict[str, Any],
+) -> Callable[[], Any]:
+    return _leftovers_start(_list(options, 'files'))
+
+
+def _build_doctor_albums(options: dict[str, Any]) -> Callable[[], Any]:
+    return _albums_start(
+        int(options.get('min_songs') or 1),
+        bool(options.get('compilations')),
+    )
+
+
+def _build_doctor_merge(options: dict[str, Any]) -> Callable[[], Any]:
+    return _merge_start(_list(options, 'paths'))
+
+
+def _build_doctor_playlists(options: dict[str, Any]) -> Callable[[], Any]:
+    return _playlists_start(
+        _list(options, 'merge'), int(options.get('apart') or 0)
+    )
+
+
+# A request for a unique Doctor scan that already waits joins it: what
+# both asked for is kept (see ``JobSpec.merge``).
+
+
+def _merge_formats(old: dict[str, Any], new: dict[str, Any]) -> dict:
+    """Both scans' formats (a run with none scans the saved ones)."""
+
+    saved = list(_state_settings().get('avoid_formats') or [])
+    formats = [
+        *(old.get('formats') or saved),
+        *(new.get('formats') or saved),
+    ]
+    return {'formats': normalize_formats(list(dict.fromkeys(formats)))}
+
+
+def _merge_broken(old: dict[str, Any], new: dict[str, Any]) -> dict:
+    """A thorough scan also finds what a quick one does."""
+
+    return {'thorough': bool(old.get('thorough') or new.get('thorough'))}
+
+
+def _merge_convert(old: dict[str, Any], new: dict[str, Any]) -> dict:
+    """Both choices' files, in the order chosen."""
+
+    files = [*(old.get('files') or []), *(new.get('files') or [])]
+    return {
+        'files': list(dict.fromkeys(files)),
+        'user_id': new.get('user_id', old.get('user_id')),
+    }
+
+
+def _merge_albums(old: dict[str, Any], new: dict[str, Any]) -> dict:
+    """The newer scope wins (the page's latest choice); a request with
+    none keeps the waiting one's."""
+
+    return dict(new) if new else dict(old)
+
+
+def _when_free(
+    build: Callable[[dict[str, Any]], Callable[[], Any]],
+) -> Callable[[dict[str, Any]], Callable[[], Any]]:
+    """*build*, whose start waits in line while the Doctor is busy (see
+    :func:`when_free`) rather than starting a second Doctor job."""
+
+    return lambda options: when_free(build(options))
+
+
+#: The Doctor's jobs that are new on the line: ``(kind, Doctor job,
+#: build, extra spec fields)``. The title is the Doctor job's title in
+#: the notifications (``DOCTOR_TITLES``), so it also finds its task. The
+#: repairs that carry the page's choices are not ``unique``: a second
+#: choice made while the first waits queues too, instead of being lost.
+_NEW_KINDS = (
+    ('doctor_slskd', 'Doctor slskd check', _build_doctor_slskd, {}),
+    (
+        'doctor_slskd_clean',
+        'Doctor slskd cleanup',
+        _build_doctor_slskd_clean,
+        {'unique': False},
+    ),
+    (
+        'doctor_navidrome',
+        'Doctor Navidrome repair',
+        _build_doctor_navidrome,
+        {'unique': False},
+    ),
+    (
+        'doctor_dedupe',
+        'Doctor Navidrome duplicates',
+        _build_doctor_dedupe,
+        {'unique': False},
+    ),
+    (
+        'doctor_redownload',
+        'Doctor: download broken songs again',
+        _build_doctor_redownload,
+        {'after': ('doctor_broken',), 'unique': False},
+    ),
+    (
+        'doctor_leftovers_clean',
+        'Doctor: remove broken-song leftovers',
+        _build_doctor_leftovers_clean,
+        {'after': ('doctor_broken',), 'unique': False},
+    ),
+    (
+        'doctor_albums',
+        'Doctor album scan',
+        _build_doctor_albums,
+        {'merge': _merge_albums},
+    ),
+    (
+        'doctor_merge',
+        'Doctor duplicate merge',
+        _build_doctor_merge,
+        {'hand_fix': True, 'unique': False},
+    ),
+    (
+        'doctor_playlists',
+        'Doctor playlist repair',
+        _build_doctor_playlists,
+        {'hand_fix': True, 'unique': False},
+    ),
+)
+
+
+def _register_kinds() -> None:
+    """Every Doctor job takes its turn: the four the line knew gain their
+    build, the others are added."""
+
+    for kind, build, extra in (
+        ('doctor_health', _build_doctor_health, {}),
+        ('doctor_formats', _build_doctor_formats, {'merge': _merge_formats}),
+        (
+            'doctor_convert',
+            _build_doctor_convert,
+            {'after': ('doctor_formats',), 'merge': _merge_convert},
+        ),
+        ('doctor_broken', _build_doctor_broken, {'merge': _merge_broken}),
+    ):
+        spec = jobs.get(kind)
+        if spec is None:  # pragma: no cover - jobs.py registers them
+            continue
+        jobs.register(replace_spec(spec, build=_when_free(build), **extra))
+    for kind, title, build, extra in _NEW_KINDS:
+        jobs.register(
+            jobs.JobSpec(
+                kind,
+                title,
+                'Maintenance',
+                'doctor',
+                title,
+                section='doctor',
+                build=_when_free(build),
+                **extra,
+            )
+        )
+
+
+_register_kinds()

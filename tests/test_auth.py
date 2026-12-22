@@ -587,6 +587,8 @@ def test_the_signing_key_is_private_and_kept(tmp_path):
         ('GET', '/api/activity', ADMIN),
         ('GET', '/api/activity/now', ADMIN),
         ('POST', '/api/activity/playback', CLIENT),
+        ('GET', '/api/playback/sessions', CLIENT),
+        ('POST', '/api/playback/transfer', CLIENT),
         ('GET', '/api/settings', ADMIN),
         ('GET', '/api/fs/dirs', ADMIN),
         ('POST', '/api/cookies', ADMIN),
@@ -633,6 +635,7 @@ def test_the_signing_key_is_private_and_kept(tmp_path):
         ('DELETE', '/api/monitor/playlists/3', USER),
         ('POST', '/api/monitor/playlists/3/check', USER),
         ('GET', '/api/monitor/stats', USER),
+        ('GET', '/api/monitor/progress', USER),
         ('GET', '/api/monitor/provenance', USER),
         ('GET', '/api/monitor/playlists/3/tracks', USER),
         ('GET', '/api/monitor/artist-suggestions', USER),
@@ -644,18 +647,30 @@ def test_the_signing_key_is_private_and_kept(tmp_path):
         ('POST', '/api/monitor/wanted/stop', USER),
         ('GET', '/api/library/summary', CLIENT),
         ('GET', '/api/library/albums', CLIENT),
+        ('GET', '/api/library/albums/complete', CLIENT),
+        ('POST', '/api/library/albums/complete', ADMIN),
         ('GET', '/api/library/artists', CLIENT),
         ('POST', '/api/library/lookup', CLIENT),
         ('GET', '/api/library/saved-links', USER),
         ('PUT', '/api/library/saved-links', USER),
         ('DELETE', '/api/library/saved-links', USER),
         ('GET', '/api/stats', USER),
+        ('GET', '/api/stats/year', USER),
         ('POST', '/api/stats/listens', USER),
         ('DELETE', '/api/stats/listens', USER),
         ('POST', '/api/stats', ADMIN),
         ('GET', '/api/stats/listens', ADMIN),
+        ('POST', '/api/stats/year', ADMIN),
+        ('DELETE', '/api/stats/year', ADMIN),
+        ('GET', '/api/stats/year/2026', ADMIN),
         ('GET', '/api/library/usage', ADMIN),
         ('GET', '/api/library/usage/scan', ADMIN),
+        ('POST', '/api/doctor/duplicates/merge', ADMIN),
+        ('POST', '/api/doctor/duplicates/merge-many', ADMIN),
+        ('POST', '/api/doctor/albums/scan', ADMIN),
+        ('POST', '/api/doctor/albums/download', ADMIN),
+        ('POST', '/api/doctor/albums/ignore', ADMIN),
+        ('POST', '/api/doctor/albums/ignore/reset', ADMIN),
         ('GET', '/api/v1/library', CLIENT),
         ('GET', '/api/something-new', ADMIN),
     ],
@@ -1252,3 +1267,15 @@ def test_auth_routes_are_served(client):
 )
 def test_client_exceptions_win_over_admin_blocks(method, path, scope):
     assert classify(method, path) == scope
+
+
+def test_session_cookie_survives_malformed_sibling_cookie() -> None:
+    scope = {
+        'headers': [
+            (
+                b'cookie',
+                b'analytics[id]=123; downtify_session="valid_session_token"',
+            )
+        ]
+    }
+    assert auth.session_cookie(scope) == 'valid_session_token'

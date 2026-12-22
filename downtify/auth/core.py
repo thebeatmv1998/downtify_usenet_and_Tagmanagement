@@ -68,7 +68,6 @@ from collections.abc import (
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from http.cookies import SimpleCookie
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any, Optional
@@ -560,6 +559,21 @@ class AuthStore:
                     user_id INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            # Subsonic app passwords (downtify/subsonic/credentials.py):
+            # one per paired device of platform ``Subsonic``.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS subsonic_passwords (
+                    device_id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    secret_hash TEXT NOT NULL UNIQUE,
+                    secret_box TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.execute(
+                'CREATE INDEX IF NOT EXISTS idx_subsonic_passwords_user '
+                'ON subsonic_passwords (user_id)'
+            )
             # Databases from before accounts: sessions and devices gain
             # their owner.
             for table in ('auth_devices', 'auth_sessions'):
@@ -1008,6 +1022,13 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         # The Doctor's AI helper: an assistant has no account; the
         # endpoint checks the helper's own key (downtify/doctor/ai.py).
         (_m('GET', 'POST', 'DELETE'), r'^/api/doctor/ai/mcp$', PUBLIC),
+        # The Subsonic API: apps sign in with Subsonic's own parameters
+        # and an app password, checked by the route itself
+        # (downtify/web/routes/subsonic.py), and get Subsonic errors.
+        (_m('GET', 'POST'), r'^/rest/[A-Za-z0-9]+(\.view)?$', PUBLIC),
+        # Making a Subsonic app password: any signed-in browser, for
+        # its own account (downtify/web/routes/auth.py).
+        (_ALL, r'^/api/auth/subsonic$', USER),
         # Any signed-in user: their own account, devices and pairing
         # (the routes check whose), and a WebSocket ticket.
         (_m('POST'), r'^/api/auth/ws-ticket$', CLIENT),
@@ -1026,7 +1047,7 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         # Playlist and album links one saved to stream (saved_links.py).
         (_ALL, r'^/api/library/saved-links$', USER),
         # One's own Stats page and play history (web/routes/stats.py).
-        (_READ, r'^/api/stats$', USER),
+        (_READ, r'^/api/stats(/year)?$', USER),
         (_m('POST', 'DELETE'), r'^/api/stats/listens$', USER),
         (_m('POST'), r'^/api/library/archive', USER),
         (_READ, r'^/api/library/archive/', USER),
@@ -1048,7 +1069,7 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         (_m('POST', 'PATCH', 'DELETE'), r'^/api/monitor/playlists', USER),
         # Where a song came from and what each watch added, and a
         # playlist watch's picture (own watches; every one for an admin).
-        (_READ, r'^/api/monitor/(stats|provenance)$', USER),
+        (_READ, r'^/api/monitor/(stats|progress|provenance)$', USER),
         (
             _READ,
             r'^/api/monitor/playlists/\d+/'
@@ -1065,6 +1086,9 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
             r'^/api/monitor/wanted/(check-all|download-all|stop)$',
             USER,
         ),
+        # Everyone's watches: admins only.
+        (_READ, r'^/api/monitor/reconcile$', ADMIN),
+        (_m('POST'), r'^/api/monitor/reconcile/(forget|clear)$', ADMIN),
         # Admin: signing everyone out, settings and credentials.
         (_ALL, r'^/api/auth/', ADMIN),
         (_ALL, r'^/api/server(/port)?$', ADMIN),
@@ -1077,7 +1101,7 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         # AcoustID: the key and its test (downtify/web/routes/acoustid.py).
         (_ALL, r'^/api/acoustid(/key|/test)?$', ADMIN),
         # yt-dlp updates (downtify/web/routes/ytdlp.py).
-        (_ALL, r'^/api/ytdlp(/check|/use|/restart)?$', ADMIN),
+        (_ALL, r'^/api/ytdlp(/check|/repair|/use|/restart)?$', ADMIN),
         # Why downloads didn't come from slskd (downtify/sources/slskd_misses.py).
         (_ALL, r'^/api/slskd/misses$', ADMIN),
         (_ALL, r'^/api/proxy/test$', ADMIN),
@@ -1087,11 +1111,14 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         (_READ, r'^/api/library/loudness$', CLIENT),
         (_ALL, r'^/api/library/loudness/', ADMIN),
         (_READ, r'^/api/library/(albums|artists)$', CLIENT),
+        # An album's missing songs (Complete album): whoever may queue
+        # downloads (downtify/library/album_completion.py).
+        (_READ, r'^/api/library/albums/complete$', CLIENT),
         (_m('POST'), r'^/api/library/lookup$', CLIENT),
         (
             _ALL,
             r'^/api/library/(upgrade|low-bitrate|reconcile|archive|replace|external'
-            r'|visibility|usage|compilation)',
+            r'|visibility|usage|compilation|youtube-upgrade|song-details)',
             ADMIN,
         ),
         (_ALL, r'^/api/library/playlist', ADMIN),
@@ -1122,7 +1149,13 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         ),
         (_READ, r'^/api/stream/file$', CLIENT),
         # A song's music video (downtify/downloads/music_video.py).
-        (_READ, r'^/api/music-video(/file)?$', CLIENT),
+        (_READ, r'^/api/music-video(/file|/poster)?$', CLIENT),
+        # Every saved music video (the Library's Videos tab).
+        (_READ, r'^/api/music-videos$', CLIENT),
+        # Music videos on the search page: results, previews, the song a
+        # video belongs to, and saving one next to its song.
+        (_READ, r'^/api/music-video/(search|preview|song)$', CLIENT),
+        (_m('POST'), r'^/api/music-video/download$', CLIENT),
         (_m('POST'), r'^/api/stream/prefetch$', CLIENT),
         (_m('POST'), r'^/api/download/(url|batch|album)$', CLIENT),
         (_READ, r'^/api/queue(/state)?$', CLIENT),
@@ -1143,6 +1176,12 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         ),
         (_m('PUT'), r'^/api/podcasts/episodes/\d+/playback$', CLIENT),
         (_m('POST'), r'^/api/activity/playback$', CLIENT),
+        # Your own players, for "Continue here" (routes/accounts.py).
+        (_READ, r'^/api/playback/sessions$', CLIENT),
+        (_m('POST'), r'^/api/playback/transfer$', CLIENT),
+        (_m('POST'), r'^/api/playback/command$', CLIENT),
+        (_m('GET', 'HEAD', 'POST', 'DELETE'), r'^/api/playback/sync$', CLIENT),
+        (_m('POST'), r'^/api/playback/sync/(leave|lead|output)$', CLIENT),
         (_READ, r'^/api/monitor/playlists$', CLIENT),
         (_READ, r'^/api/check_update$', CLIENT),
         # Aurral's Downtify plugin, with a key made under Settings >
@@ -1180,6 +1219,11 @@ RULES: list[tuple[frozenset[str], re.Pattern[str], str]] = [
         (_m('POST', 'PATCH', 'DELETE'), r'^/api/podcasts/', ADMIN),
         (_m('POST', 'PATCH', 'DELETE'), r'^/api/monitor/', ADMIN),
         (_ALL, r'^/api/(users|activity)(/|$)', ADMIN),
+        (_ALL, r'^/api/maintenance(/|$)', ADMIN),
+        # Check and upgrade playlist and album pictures.
+        (_ALL, r'^/api/covers(/|$)', ADMIN),
+        # Export diagnostics: server settings and logs, cleaned.
+        (_ALL, r'^/api/diagnostics(/|$)', ADMIN),
     ]
 ]
 
@@ -1198,6 +1242,7 @@ PROTECTED_PREFIXES = (
     '/docs',
     '/redoc',
     '/openapi.json',
+    '/rest/',
 )
 
 
@@ -1235,13 +1280,14 @@ def _cookie(scope: MutableMapping[str, Any], name: str) -> str:
     raw = _header(scope, 'cookie')
     if not raw:
         return ''
-    jar = SimpleCookie()
-    try:
-        jar.load(raw)
-    except Exception:
-        return ''
-    morsel = jar.get(name)
-    return morsel.value if morsel else ''
+    for part in raw.split(';'):
+        key, sep, value = part.strip().partition('=')
+        if sep and key.strip() == name:
+            val = value.strip()
+            if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+                val = val[1:-1]
+            return val
+    return ''
 
 
 def _same_origin(scope: MutableMapping[str, Any], trusted: list[Any]) -> bool:

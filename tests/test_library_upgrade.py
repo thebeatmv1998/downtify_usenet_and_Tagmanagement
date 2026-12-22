@@ -1718,3 +1718,22 @@ def test_the_scan_queues_one_cover_per_folder(tmp_path: Path) -> None:
     summary = runner.scan_summary()
     assert summary['categories'][CATEGORY_ALBUM_COVER] == 1
     assert runner.status()['counts']['total'] == 1
+
+
+def test_a_crashed_scan_says_why_for_the_notifications(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    ctx = _context(tmp_path)
+    runner = _runner(tmp_path, ctx)
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError('library folder unreadable')
+
+    monkeypatch.setattr(library_upgrade, 'list_library_entries', broken)
+
+    runner.start_scan(UpgradeOptions(artwork_min_px=600))
+    _wait(runner)
+
+    status = runner.status()
+    assert status['state'] == 'cancelled'
+    assert status['scan_error'] == 'library folder unreadable'

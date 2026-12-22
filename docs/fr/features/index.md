@@ -37,10 +37,12 @@ Tout ce que fait Downtify, regroupé par domaine comme dans la barre latérale. 
 | [Identifier les titres par le son](acoustid.md) | Reconnaissez les anciens fichiers à leur son avec AcoustID (facultatif) et ajoutez leur ISRC quand la correspondance est certaine |
 | [Remplacer l’audio](replace-audio.md) | Mauvais morceau ou mauvaise version ? Choisissez la bonne sur YouTube Music ou YouTube ; le fichier garde son nom, ses tags et ses playlists |
 | [Rapport de faible débit](low-bitrate-report.md) | Listez les fichiers sous 256 kbps et remplacez chacun, après votre approbation, par une meilleure copie sur Soulseek ; l’ancien fichier va dans la corbeille musicale |
+| [Améliorer les téléchargements YouTube](youtube-upgrade.md) | Les morceaux de YouTube font en réalité environ 128–160 kbps, même en MP3 320 : trouvez-les et remplacez-les automatiquement par de vraies copies sur Soulseek ; les anciens fichiers vont dans la corbeille musicale |
 | [Photo, bannière et bio de l’artiste](artist-images.md) | Choisissez une vraie photo et une vraie bannière pour un artiste depuis YouTube Music, Deezer, Spotify ou votre propre envoi, et récupérez sa bio, son origine et ses liens depuis Apple Music et Deezer, automatiquement ou à la demande |
 | [Stockage et utilisation](storage-usage.md) | Voyez la taille de la bibliothèque et sa croissance, la source de chaque partie, comment se sont terminés les téléchargements et la place prise par les doublons, les copies slskd et les restes |
 | [Corbeille musicale](music-trash.md) | En option : les morceaux supprimés attendent 30 jours dans une corbeille, prêts à revenir avec leurs likes et leurs playlists |
 | [Docteur](doctor.md) | Retrouvez ce que les anciennes versions ont laissé derrière elles, comme les doubles copies des téléchargements Soulseek ou les playlists Navidrome en double, et réparez ce qui est sans risque |
+| [Maintenance](maintenance.md) | Voir les gros travaux de la bibliothèque au même endroit, les faire passer chacun leur tour dans un budget de mémoire et obtenir une limite de mémoire recommandée pour le conteneur |
 
 ## Tags et fichiers
 
@@ -75,6 +77,8 @@ Tout ce que fait Downtify, regroupé par domaine comme dans la barre latérale. 
 | [Statistiques](stats.md) | Vos artistes, albums, titres et genres les plus écoutés, votre temps d'écoute et ce que vous avez téléchargé, par semaine, mois ou année |
 | [Podcasts](podcasts.md) | Abonnez-vous à une émission par flux RSS, lien Spotify ou nom ; les nouveaux épisodes se téléchargent et s’étiquettent tout seuls |
 | [Applications mobiles](mobile-apps.md) | Connectez-vous depuis les applications Android et iOS, ou associez-les par QR code, et diffusez-leur la bibliothèque (d’origine ou transcodée) |
+| [Apps Subsonic](subsonic.md) | Écoutez la bibliothèque dans Symfonium, Feishin, DSub et d’autres apps Subsonic, qui trouvent et lisent aussi des titres de YouTube Music que vous n’avez pas encore |
+| [ListenBrainz](listenbrainz.md) | Envoyez les morceaux écoutés dans Downtify, ses applis et les applis Subsonic à votre propre profil ListenBrainz |
 | [Installer comme application](pwa.md) | Ajoutez Downtify à l’écran d’accueil du téléphone, où il s’ouvre en plein écran comme une application native |
 
 ## Sources et intégrations
@@ -94,6 +98,7 @@ Tout ce que fait Downtify, regroupé par domaine comme dans la barre latérale. 
 | [Utilisateurs et connexion](users.md) | Connexion par nom d’utilisateur et mot de passe (`admin` / `downtify` sur un nouveau serveur), comptes administrateur et utilisateur, préférences par utilisateur et journal d’activité des connexions et de ce que chacun écoute |
 | [Réglages du serveur](server.md) | Le port sur lequel Downtify écoute, modifié depuis les Paramètres (administrateurs), avec redémarrage immédiat si vous le souhaitez |
 | [Sauvegardes](backups.md) | Enregistrez les réglages, les surveillances et la liste des morceaux, selon un calendrier ou à la demande, pour les retrouver après la perte d’un disque ou sur un nouveau serveur |
+| [Exporter le diagnostic](diagnostics.md) | Un fichier texte avec la version, les réglages et les journaux récents, sans les secrets, pour une issue GitHub ou un chat avec une IA |
 | [Notifications](notifications.md) | Des messages sur les longues tâches (Docteur, mise à niveau de la bibliothèque, notes, sauvegardes) et les téléchargements sur Discord, ntfy, Gotify ou un webhook, avec des commandes Discord comme `/status` |
 | [Mode bibliothèque seule](library-only.md) | Limitez tous les comptes et toutes les applications à la musique déjà présente dans la bibliothèque : ni recherche extérieure, ni flux, ni téléchargement |
 | [Proxy sortant](outbound-proxy.md) | Faites passer le trafic sortant de Downtify par un proxy HTTP, HTTPS ou SOCKS5 |

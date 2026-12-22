@@ -110,7 +110,9 @@ def test_the_hook_hears_which_provider_fetched_the_file(tmp_path, monkeypatch):
     monkeypatch.setattr(
         downloader_mod, 'enrich_from_match', lambda song, match: song
     )
-    monkeypatch.setattr(Downloader, '_fetch_and_tag', lambda self, *a, **k: 'f.mp3')
+    monkeypatch.setattr(
+        Downloader, '_fetch_and_tag', lambda self, *a, **k: 'f.mp3'
+    )
     heard: list[tuple[str, str]] = []
     dl = Downloader(tmp_path)
     dl.on_downloaded = lambda song, name: heard.append((

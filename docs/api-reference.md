@@ -761,17 +761,20 @@ Whether the download queue is paused. Anyone signed in can read it. See [Downloa
 **Response:**
 
 ```json
-{ "paused": true, "state": "pausing", "active": 2 }
+{ "paused": true, "focus": false, "state": "pausing", "active": 2 }
 ```
 
 | Field                    | Type    | Description                                                                                          |
 | ------------------------ | ------- | ---------------------------------------------------------------------------------------------------- |
-| `paused`                 | boolean | Whether the queue is paused                                                                          |
+| `paused`                 | boolean | Whether normal downloads wait, because the queue is paused or Focus mode holds them                  |
+| `focus`                  | boolean | Whether Focus mode holds them: maintenance downloads go on. Absent on older servers                  |
 | `state`                  | string  | `running`, `pausing` (paused, with `active` downloads still finishing) or `paused` (nothing running) |
 | `active`                 | integer | Downloads running right now, everyone's (Playlist Monitor sweeps included)                           |
 | `global_pause_supported` | boolean | Whether pause also gates watch checks and podcasts; absent on older servers                          |
 | `monitors_paused`        | boolean | Whether new automatic checks wait at the global gate                                                 |
 | `can_control`            | boolean | Whether this request can use the web administrator control; false for paired devices                 |
+
+While only Focus mode holds the queue, `active` counts the normal downloads still finishing and leaves the maintenance ones (a Low-bitrate Replace, Replace audio) out, so `state` turns `paused` while those go on. Once the queue is really paused, `active` counts both.
 
 A native library improvement finishing its current track also counts as active while paused. Pausing requests its native pause; global resume leaves it paused until explicitly resumed in its own screen. Starting or recovering an improvement run respects the global pause.
 
@@ -783,15 +786,17 @@ Every change is also broadcast as a `queue_state` [WebSocket](#websocket) frame.
 
 Admin. Pause the queue: no download starts until it is resumed, and the ones already running finish normally. Waiting jobs keep their place (`status: "queued"`, including a `POST /api/download/url` that hasn't started — that request waits until the queue is resumed), and Playlist Monitor sweeps wait before each track. The switch is saved, so the queue is still paused after a restart.
 
-**Response:** the `paused`, `state` and `active` fields of [`GET /api/queue/state`](#get-apiqueuestate). Read GET for request-specific control capability.
+While [Focus mode](#post-apimaintenancefocus) is on, it stays on. The maintenance downloads now wait too, and downloads stay paused when Focus ends.
+
+**Response:** the `paused`, `focus`, `state` and `active` fields of [`GET /api/queue/state`](#get-apiqueuestate). Read GET for request-specific control capability.
 
 ---
 
 ### `POST /api/queue/resume`
 
-Admin. Carry on with the waiting jobs, with the current settings and audio provider order.
+Admin. Carry on with the waiting jobs, with the current settings and audio provider order. While [Focus mode](#post-apimaintenancefocus) is on, this also turns it off, because Focus holds the normal downloads too.
 
-**Response:** the `paused`, `state` and `active` fields of [`GET /api/queue/state`](#get-apiqueuestate). Read GET for request-specific control capability.
+**Response:** the `paused`, `focus`, `state` and `active` fields of [`GET /api/queue/state`](#get-apiqueuestate). Read GET for request-specific control capability.
 
 Unfinished jobs (waiting, or interrupted mid-download) are saved in `/data` and queued again when Downtify starts, paused or not; finished and failed ones are not.
 
@@ -880,6 +885,7 @@ The `format` setting accepts `mp3`, `flac`, `m4a`, `ogg`, `opus` or `original`. 
   "download_cover_art_artist": true,
   "download_cover_art_artist_banner": false,
   "max_parallel_downloads": 3,
+  "maintenance_download_slots": 0,
   "download_delay_seconds": 0,
   "external_sync_delay_seconds": 0,
   "cover_resolution": 600,
@@ -928,38 +934,39 @@ The `format` setting accepts `mp3`, `flac`, `m4a`, `ogg`, `opus` or `original`. 
 }
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `max_parallel_downloads` | integer | Concurrent download **and extra-folder Sync** limit. Clamped to `1–30`. |
-| `download_delay_seconds` | number | Seconds to wait after each download in a batch before starting the next. Clamped to `0–300`. |
-| `external_sync_delay_seconds` | number | Seconds to wait after each extra-folder **batch** (batch size = `max_parallel_downloads`) before looking up lyrics, covers and genre. Clamped to `0–300`. `0` keeps those lookups concurrent, still capped by `max_parallel_downloads`. See [Existing music folders](features/external-library.md). |
-| `mini_player_enabled` | boolean | Legacy UI preference, kept so older clients keep working. The web UI no longer reads it — the player bar always appears while a track is loaded. The backend never reads it either. |
-| `ui_language` | string | The language the web UI is shown in, as a code like `en` or `pt-BR`. You don't set it by hand: the page sends it every time it loads and whenever you change the language, so the server knows your language for work that runs without a browser. `""` until a page has said. Anything that isn't a language code of that shape is ignored, and the settings page's own save never touches it. See [Internationalization](features/internationalization.md). |
-| `download_cover_art` | boolean | Whether to fetch and embed cover art at all. See [Download cover art](features/download-settings.md#download-cover-art). |
-| `cover_resolution` | integer | Target pixel size (width & height) for YouTube Music-sourced cover art. Clamped to `300–1200`. Only used when `download_cover_art` is true. See [Cover art resolution](features/download-settings.md#cover-art-resolution). |
-| `overwrite_existing_files` | boolean | When `false`, a song already in the library (matched by output filename, or by Spotify track ID through the [library track index](features/library-catalog.md)) isn't downloaded again; the download returns the existing file's path instead. See [Overwrite existing files](features/download-settings.md#overwrite-existing-files). |
-| `overwrite_keep_better` | boolean | Only matters while `overwrite_existing_files` is `true`. When `true`, a download that would replace a library file of the same name (any audio extension) is saved under a temporary name and compared with it first: it replaces (or, with another extension, joins) that file only when its audio is at least as good - lossless beats lossy, then the bitrate decides, within 10 %. Otherwise it is deleted and the download returns the existing file's path, reported as skipped. A file that can't be read is always replaced. Default: `false`. See [Overwrite existing files](features/download-settings.md#overwrite-existing-files). |
-| `verify_downloaded_audio` | boolean | Decode each new YouTube or SoundCloud download once, as downloaded and before it is converted to `format` (so it works with every format); when it decodes clearly shorter than its header or than yt-dlp's length of the video says (by more than 3 s or 10 %, whichever is more) or with 50 or more decoding errors, it is deleted and the next best format is downloaded instead, up to three more. When the check can't run, the file is kept. Default: `true`. See [Check downloaded audio](features/download-settings.md#check-downloaded-audio). |
-| `write_isrc` | boolean | Write the recording's ISRC into each new download, looked up on Deezer and written only when certain. Songs are matched by it first. See [Embedded metadata](features/download-settings.md#embedded-metadata). |
-| `match_folder_case` | boolean | Reuse an existing folder or file whose name differs only in case (`Linkin Park/` for an album by `LINKIN PARK`, `Song (Feat. X).mp3` for `Song (feat. X)`) instead of creating a second one on a case-sensitive disk. Applies to the artist and album folders, to folders from `output` (not to per-playlist folders) and to the audio file's name, so the skip-existing check, the hand-replaced check and M3U lookups find the file, and **Download again** replaces it under its existing name. Tags are unchanged. Default: `true`. `false` gives a folder and a file per spelling. See [Folder and file names that differ only in case](features/file-organization.md#folder-and-file-names-that-differ-only-in-case). |
-| `write_replaygain` | boolean | Measure each new download (EBU R128 through FFmpeg, the same measurement as [volume normalization](features/playback-normalization.md)) and write its ReplayGain 2.0 track gain and peak: `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK` (ID3 `TXXX` in MP3, Vorbis comments in FLAC and Ogg, iTunes freeform atoms in M4A), `R128_TRACK_GAIN` only in Opus. A song that can't be measured, or is silent, is downloaded without them; replacing a song's audio drops the old gain and, with this on, measures the new audio. Only `true` turns it on. Default: `false`. See [Embedded metadata](features/download-settings.md#embedded-metadata). |
-| `download_cover_art_playlists` | boolean | Save the playlist's own cover art alongside its M3U file, as `<playlist-name>.jpg`. Only applies while `generate_m3u` is true. Default: `true`. See [Playlist cover art](features/playlist-cover-art.md). |
-| `download_cover_art_artist` | boolean | Let Downtify save an artist's photo on its own - when an artist's page is opened for the first time and when one of their tracks finishes downloading (see [`POST /api/artists/profile/ensure`](#post-apiartistsprofileensure)). The manual picker on an artist's Library page is always available regardless of this setting. Default: `true`. See [Artist photo, banner & bio](features/artist-images.md). |
-| `download_cover_art_artist_banner` | boolean | Same as above, for the artist's banner image - independent of the photo setting. Default: `false`. See [Artist photo, banner & bio](features/artist-images.md). |
-| `lyrics_providers` | array | Ordered fallback list of lyrics providers: `lrclib`, `netease`. Each track tries them in order until one has lyrics. Unknown names are dropped; a list left with only the legacy `genius`/`musixmatch`/`azlyrics` names falls back to the defaults. An empty list means no lyrics, as does `download_lyrics: false`. See [Lyrics](features/lyrics.md). |
-| `download_lyrics` | boolean | Whether to look lyrics up at all. |
-| `lyrics_lrc_beside` | boolean | When `true` (default), time-synced `.lrc` files are written next to the audio. When `false`, they go under `lyrics_lrc_dir`. See [Lyrics](features/lyrics.md#sidecar-lrc-file). |
-| `lyrics_lrc_dir` | string | Absolute folder for `.lrc` files when `lyrics_lrc_beside` is false. Default `/data/lyrics`. Paths inside downloads, slskd, or extra music folders are rejected. |
-| `audio_providers` | array | Ordered fallback list of audio sources: `youtube-music`, `youtube`, `soundcloud`, `slskd`, `deemix`. `slskd` is dropped while `slskd.enabled` is false, `deemix` while `deemix.enabled` is. See [slskd & Navidrome](features/slskd-navidrome.md#audio-sources-and-fallback-order) and [SoundCloud](features/soundcloud.md). |
-| `slskd` | object | slskd connection and matching options. Saving with `enabled: true` but no `base_url` or `api_key` returns `400`. |
-| `navidrome` | object | Navidrome connection. Saving with `enabled: true` but no `url`, `username` or `password` returns `400`. |
-| `sync_navidrome` | boolean | Create/update a Navidrome playlist after playlist downloads, Playlist Monitor sweeps and library changes. |
-| `navidrome_ratings` | object | [Ratings from Deezer](features/navidrome-ratings.md) options: `repeat` (`off`, `daily`, `weekly`, `monthly`; default `off`), `skip_rated` (default `true`), `skip_starred` (default `false`) and `grading` (`absolute`, `artist`, `album`; default `absolute`). The run itself is started through [`POST /api/navidrome/ratings/run`](#post-apinavidromeratingsrun). |
-| `allow_playlist_sharing` | boolean | Whether users may [share their playlists](features/users.md#sharing-playlists) (default `true`). While `false` every share is hidden from the people it was shared with and nobody can share or follow; the shares come back when it is turned on again. |
-| `cache_cover_art` | boolean | Keep extracted cover images under `/data/cover_cache` to speed up `/cover`. Covers fetched for [read-only extra folders](features/external-library.md) are always stored there, even when this is `false`. |
+| Field                              | Type    | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max_parallel_downloads`           | integer | Concurrent download **and extra-folder Sync** limit. Clamped to `1–30`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `maintenance_download_slots` | integer | Download slots kept for maintenance downloads (Low-bitrate report Replace, Upgrade YouTube downloads). `0` (default): they share `max_parallel_downloads`. `1–8`: that many slots of their own, which normal downloads never use. Clamped to `0–8`. |
+| `download_delay_seconds`           | number  | Seconds to wait after each download in a batch before starting the next. Clamped to `0–300`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `external_sync_delay_seconds`      | number  | Seconds to wait after each extra-folder **batch** (batch size = `max_parallel_downloads`) before looking up lyrics, covers and genre. Clamped to `0–300`. `0` keeps those lookups concurrent, still capped by `max_parallel_downloads`. See [Existing music folders](features/external-library.md).                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `mini_player_enabled`              | boolean | Legacy UI preference, kept so older clients keep working. The web UI no longer reads it — the player bar always appears while a track is loaded. The backend never reads it either.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `ui_language`                      | string  | The language the web UI is shown in, as a code like `en` or `pt-BR`. You don't set it by hand: the page sends it every time it loads and whenever you change the language, so the server knows your language for work that runs without a browser. `""` until a page has said. Anything that isn't a language code of that shape is ignored, and the settings page's own save never touches it. See [Internationalization](features/internationalization.md).                                                                                                                                                                                                                                                               |
+| `download_cover_art`               | boolean | Whether to fetch and embed cover art at all. See [Download cover art](features/download-settings.md#download-cover-art).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `cover_resolution`                 | integer | Target pixel size (width & height) for YouTube Music-sourced cover art. Clamped to `300–1200`. Only used when `download_cover_art` is true. See [Cover art resolution](features/download-settings.md#cover-art-resolution).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `overwrite_existing_files`         | boolean | When `false`, a song already in the library (matched by output filename, or by Spotify track ID through the [library track index](features/library-catalog.md)) isn't downloaded again; the download returns the existing file's path instead. See [Overwrite existing files](features/download-settings.md#overwrite-existing-files).                                                                                                                                                                                                                                                                                                                                                                                      |
+| `overwrite_keep_better`            | boolean | Only matters while `overwrite_existing_files` is `true`. When `true`, a download that would replace a library file of the same name (any audio extension) is saved under a temporary name and compared with it first: it replaces (or, with another extension, joins) that file only when its audio is at least as good - lossless beats lossy, then the bitrate decides, within 10 %. Otherwise it is deleted and the download returns the existing file's path, reported as skipped. A file that can't be read is always replaced. Default: `false`. See [Overwrite existing files](features/download-settings.md#overwrite-existing-files).                                                                              |
+| `verify_downloaded_audio`          | boolean | Decode each new YouTube or SoundCloud download once, as downloaded and before it is converted to `format` (so it works with every format); when it decodes clearly shorter than its header or than yt-dlp's length of the video says (by more than 3 s or 10 %, whichever is more) or with 50 or more decoding errors, it is deleted and the next best format is downloaded instead, up to three more. When the check can't run, the file is kept. Default: `true`. See [Check downloaded audio](features/download-settings.md#check-downloaded-audio).                                                                                                                                                                     |
+| `write_isrc`                       | boolean | Write the recording's ISRC into each new download, looked up on Deezer and written only when certain. Songs are matched by it first. See [Embedded metadata](features/download-settings.md#embedded-metadata).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `match_folder_case`                | boolean | Reuse an existing folder or file whose name differs only in case (`Linkin Park/` for an album by `LINKIN PARK`, `Song (Feat. X).mp3` for `Song (feat. X)`) instead of creating a second one on a case-sensitive disk. Applies to the artist and album folders, to folders from `output` (not to per-playlist folders) and to the audio file's name, so the skip-existing check, the hand-replaced check and M3U lookups find the file, and **Download again** replaces it under its existing name. Tags are unchanged. Default: `true`. `false` gives a folder and a file per spelling. See [Folder and file names that differ only in case](features/file-organization.md#folder-and-file-names-that-differ-only-in-case). |
+| `write_replaygain`                 | boolean | Measure each new download (EBU R128 through FFmpeg, the same measurement as [volume normalization](features/playback-normalization.md)) and write its ReplayGain 2.0 track gain and peak: `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK` (ID3 `TXXX` in MP3, Vorbis comments in FLAC and Ogg, iTunes freeform atoms in M4A), `R128_TRACK_GAIN` only in Opus. A song that can't be measured, or is silent, is downloaded without them; replacing a song's audio drops the old gain and, with this on, measures the new audio. Only `true` turns it on. Default: `false`. See [Embedded metadata](features/download-settings.md#embedded-metadata).                                                                        |
+| `download_cover_art_playlists`     | boolean | Save the playlist's own cover art alongside its M3U file, as `<playlist-name>.jpg`. Only applies while `generate_m3u` is true. Default: `true`. See [Playlist cover art](features/playlist-cover-art.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `download_cover_art_artist`        | boolean | Let Downtify save an artist's photo on its own - when an artist's page is opened for the first time and when one of their tracks finishes downloading (see [`POST /api/artists/profile/ensure`](#post-apiartistsprofileensure)). The manual picker on an artist's Library page is always available regardless of this setting. Default: `true`. See [Artist photo, banner & bio](features/artist-images.md).                                                                                                                                                                                                                                                                                                                |
+| `download_cover_art_artist_banner` | boolean | Same as above, for the artist's banner image - independent of the photo setting. Default: `false`. See [Artist photo, banner & bio](features/artist-images.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `lyrics_providers`                 | array   | Ordered fallback list of lyrics providers: `lrclib`, `netease`. Each track tries them in order until one has lyrics. Unknown names are dropped; a list left with only the legacy `genius`/`musixmatch`/`azlyrics` names falls back to the defaults. An empty list means no lyrics, as does `download_lyrics: false`. See [Lyrics](features/lyrics.md).                                                                                                                                                                                                                                                                                                                                                                      |
+| `download_lyrics`                  | boolean | Whether to look lyrics up at all.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `lyrics_lrc_beside`                | boolean | When `true` (default), time-synced `.lrc` files are written next to the audio. When `false`, they go under `lyrics_lrc_dir`. See [Lyrics](features/lyrics.md#sidecar-lrc-file).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `lyrics_lrc_dir`                   | string  | Absolute folder for `.lrc` files when `lyrics_lrc_beside` is false. Default `/data/lyrics`. Paths inside downloads, slskd, or extra music folders are rejected.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `audio_providers`                  | array   | Ordered fallback list of audio sources: `youtube-music`, `youtube`, `soundcloud`, `slskd`, `deemix`. `slskd` is dropped while `slskd.enabled` is false, `deemix` while `deemix.enabled` is. See [slskd & Navidrome](features/slskd-navidrome.md#audio-sources-and-fallback-order) and [SoundCloud](features/soundcloud.md).                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `slskd`                            | object  | slskd connection and matching options. Saving with `enabled: true` but no `base_url` or `api_key` returns `400`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `navidrome`                        | object  | Navidrome connection. Saving with `enabled: true` but no `url`, `username` or `password` returns `400`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `sync_navidrome`                   | boolean | Create/update a Navidrome playlist after playlist downloads, Playlist Monitor sweeps and library changes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `navidrome_ratings`                | object  | [Ratings from Deezer](features/navidrome-ratings.md) options: `repeat` (`off`, `daily`, `weekly`, `monthly`; default `off`), `skip_rated` (default `true`), `skip_starred` (default `false`) and `grading` (`absolute`, `artist`, `album`; default `absolute`). The run itself is started through [`POST /api/navidrome/ratings/run`](#post-apinavidromeratingsrun).                                                                                                                                                                                                                                                                                                                                                        |
+| `allow_playlist_sharing`           | boolean | Whether users may [share their playlists](features/users.md#sharing-playlists) (default `true`). While `false` every share is hidden from the people it was shared with and nobody can share or follow; the shares come back when it is turned on again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `cache_cover_art`                  | boolean | Keep extracted cover images under `/data/cover_cache` to speed up `/cover`. Covers fetched for [read-only extra folders](features/external-library.md) are always stored there, even when this is `false`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `library_upgrade` | object | Defaults a library upgrade scan starts from: `artwork_min_px` (clamped to `100–3000`), `artwork_source` (`highest`, `spotify`, `itunes`, `youtube-music`), `recheck_days` (`0–3650`, `0` meaning always re-check) and `metadata_mode` (`fill` or `verify`). A scan request may override them. See [Upgrade library](features/library-upgrade.md#options). |
 | `discogs_token` | string | Personal access token for the [tag editor](features/tag-editor.md)'s Discogs search. MusicBrainz needs none. |
-| `external_library` | object | Extra folders of already-tagged audio. `folders` is a list of absolute paths (as seen inside the container, max 20). Relative paths are dropped. See [Existing music folders](features/external-library.md). |
+| `external_library`                 | object  | Extra folders of already-tagged audio. `folders` is a list of absolute paths (as seen inside the container, max 20). Relative paths are dropped. See [Existing music folders](features/external-library.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ---
 
@@ -1494,6 +1501,56 @@ Home page payload: how many tracks / albums / artists are in the library, the to
 ### `GET /api/library/albums`
 
 Album tiles for **Library → Albums**: title, artist, year, added, duration, size, `track_count`, and `cover_file` (a library path for `/cover`). Tracks themselves are not included — opening an album loads `GET /tracks?artist=&album=`. Users get no tile for an album that is entirely hidden; an admin gets every album, with `hidden_by` (`"album"` or `"artist"`) on the ones [hidden from users](#get-apilibraryvisibility).
+
+### `GET /api/library/albums/complete`
+
+**Complete album**: the songs a library album is missing. `?artist=&album=` name the album the way the Library groups it (its album artist and title, ignoring case). Downtify looks it up on Deezer — on YouTube Music when Deezer lists nothing or can't be reached — and answers with its editions, best pick first:
+
+```json
+{
+  "album": {
+    "artist": "Massive Attack",
+    "title": "Mezzanine",
+    "year": "1998",
+    "track_count": 3
+  },
+  "candidates": [
+    {
+      "source": "deezer",
+      "id": "302127",
+      "url": "https://www.deezer.com/album/302127",
+      "title": "Mezzanine",
+      "artist": "Massive Attack",
+      "year": "1998",
+      "cover_url": "https://…",
+      "release_type": "Album",
+      "track_count": 11,
+      "owned_count": 3,
+      "tracks": [
+        {
+          "song_id": "deezer-3135553",
+          "name": "Angel",
+          "artists": ["Massive Attack"],
+          "album_name": "Mezzanine",
+          "album_artist": "Massive Attack",
+          "compilation": false,
+          "year": "1998",
+          "track_number": 1,
+          "album_track_total": 11,
+          "duration": 379,
+          "owned": true,
+          "library_file": "Massive Attack/Mezzanine/Massive Attack - Angel.mp3"
+        }
+      ]
+    }
+  ],
+  "partial": false
+}
+```
+
+An edition is a listing with the same artist and title once edition suffixes like `(Deluxe Edition)` are dropped (at most 5; two listings with the same title and track list are one). `owned_count` is how many of the album's own files the edition holds, and a track is `owned`, with the `library_file` holding it, only when the library has it **on this album**: the same ISRC, or the same lead artist and title and a length within 10 seconds (the song key alone when a length is unknown) — the copy on another album, a live version or a remix doesn't count. Only files the caller can see count. The first candidate holds the most; on a tie, the one whose track count is closest to the album's. Tracks are song rows ready for [`POST /api/download/batch`](#post-apidownloadbatch), already carrying the library album's `album_name`, `album_artist`, `compilation` and year (with the edition's track numbers), so a download joins the album instead of starting another one; drop `owned` and `library_file` before sending them.
+
+`candidates` is `[]` when no catalogue lists the album. `partial` is `true` when some editions couldn't be read (Deezer unreachable while YouTube Music answered, an edition's tracks failing); a complete answer is kept for 30 days (7 days when no catalogue lists the album; shared with the Doctor's **Incomplete albums** check, see `downtify/library/album_editions.py`), so asking again doesn't ask Deezer again. `400` without `artist` or `album`, `404` when the album isn't in the caller's library, `502` when Deezer can't be reached and YouTube Music has nothing either, `409` in [library-only mode](features/library-only.md).
 
 ### `GET /api/library/artists`
 
@@ -2097,7 +2154,12 @@ Admin. The library's size, growth and download outcomes over the last `days` (qu
       { "file": "slskd/user/Dummy/05 Roads.flac", "bytes": 34000000 }
     ]
   },
-  "disk": { "total": 2000000000000, "used": 1500000000000, "free": 500000000000, "days_left": 5769 },
+  "disk": {
+    "total": 2000000000000,
+    "used": 1500000000000,
+    "free": 500000000000,
+    "days_left": 5769
+  },
   "forecast": {
     "window_days": 84,
     "history_days": 84,
@@ -2108,11 +2170,28 @@ Admin. The library's size, growth and download outcomes over the last `days` (qu
     "recent_days": 14,
     "one_off": {
       "bytes": 42000000000,
-      "watches": [{ "id": 12, "name": "Dummy Artist", "bytes": 42000000000, "songs": 3800 }]
+      "watches": [
+        {
+          "id": 12,
+          "name": "Dummy Artist",
+          "bytes": 42000000000,
+          "songs": 3800
+        }
+      ]
     },
-    "spikes": [{ "from": "2026-11-01", "to": "2026-11-07", "bytes": 21000000000 }],
+    "spikes": [
+      { "from": "2026-11-01", "to": "2026-11-07", "bytes": 21000000000 }
+    ],
     "drivers": {
-      "watches": [{ "id": 3, "name": "Dummy Mix", "bytes": 9000000000, "songs": 900, "per_week_bytes": 750000000 }],
+      "watches": [
+        {
+          "id": 3,
+          "name": "Dummy Mix",
+          "bytes": 9000000000,
+          "songs": 900,
+          "per_week_bytes": 750000000
+        }
+      ],
       "more_watches": 0,
       "more_watches_bytes": 0,
       "other_bytes": 4000000000,
@@ -2124,7 +2203,14 @@ Admin. The library's size, growth and download outcomes over the last `days` (qu
       "queued": 200,
       "watch_songs": 1000,
       "average_bytes": 8500000,
-      "watches": [{ "id": 7, "name": "Dummy Playlist", "songs": 1000, "bytes": 8500000000 }]
+      "watches": [
+        {
+          "id": 7,
+          "name": "Dummy Playlist",
+          "songs": 1000,
+          "bytes": 8500000000
+        }
+      ]
     },
     "room_bytes": 489800000000,
     "status": "ok",
@@ -2315,7 +2401,7 @@ Look at every library track and queue the ones that are behind. Writes nothing t
 
 `categories` narrows what the scan looks for; without it, artwork, lyrics and tags. The opt-in kinds are scans of their own, whatever else the list holds: `["isrc"]` (with `"isrc_lookup"` it only looks the codes up), `["acoustid"]` (with `"acoustid_lookup"`), and `["replaygain"]`. A ReplayGain scan only reads tags: it queues the MP3, FLAC, Ogg, Opus and M4A files that have no track gain yet (`summary.categories.replaygain`), and its run measures each one with FFmpeg and writes the same tags as [`write_replaygain`](#get-apisettings), reusing the player's loudness measurement when the file hasn't changed since. `"start_after_scan": true` starts the run as soon as the scan ends. See [Upgrade library](features/library-upgrade.md).
 
-Returns the same shape as `GET /api/library/upgrade`. `409` when a scan or run is already going.
+Returns the same shape as `GET /api/library/upgrade`. `409` when a scan or run is already going. When another big job holds the turn (see [Maintenance](features/maintenance.md)), the answer is `202` with `{ "waiting": true, "position": 1, "run_id": "…" }` instead, and the scan starts by itself when its turn comes.
 
 ---
 
@@ -2329,13 +2415,19 @@ Start upgrading the scanned tracks.
 { "categories": ["artwork", "lyrics"] }
 ```
 
-Unknown names are dropped; an empty or missing list means every category. `409` when nothing has been scanned, or a run is already going.
+Unknown names are dropped; an empty or missing list means every category. `409` when nothing has been scanned, or a run is already going. When another big job holds the turn, the answer is `202` with `{ "waiting": true, "position": 1, "run_id": "…" }` instead, as for `/scan`.
 
 ---
 
 ### `POST /api/library/upgrade/pause`
 
 Stop after the track being worked on. The queue is kept, and `POST /api/library/upgrade/resume` continues it with the same categories.
+
+---
+
+### `POST /api/library/upgrade/resume`
+
+Continue a paused run with its own categories. Paused by hand, the run still holds the maintenance turn and continues at once. Paused because its last step (the Deemix imports) failed, it takes its turn again: `202 { "waiting": true, "position", "run_id", "ahead_title" }` while another big job runs. `409` when there is nothing to resume or a run is going.
 
 ---
 
@@ -2391,7 +2483,7 @@ Admin. The analysis queue: `{ "active", "pause_requested", "paused", "total", "d
 
 ### `POST /api/library/loudness/start`
 
-Admin. Queue every library track and start analyzing with up to two low-priority FFmpeg workers (fewer with a smaller CPU quota). Files whose measurement is still valid are skipped, so a new run measures only new, moved, replaced or changed files and those that failed before. Answers the status. `409` while a run is going.
+Admin. Queue every library track and start analyzing with up to two low-priority FFmpeg workers (fewer with a smaller CPU quota). Files whose measurement is still valid are skipped, so a new run measures only new, moved, replaced or changed files and those that failed before. Answers the status. `409` while a run is going. When another big job holds the turn, the answer is `202` with `{ "waiting": true, "position": 1, "run_id": "…" }` instead, and the run starts by itself when its turn comes.
 
 ---
 
@@ -2403,7 +2495,247 @@ Admin. Finish the files being measured, then stop; the rest of the queue is kept
 
 ### `POST /api/library/loudness/resume`
 
-Admin. Continue a paused (or interrupted) queue. `409` while a run is going.
+Admin. Continue a paused (or interrupted) queue where it stopped. Pausing ended the scan's turn, so this takes a new one: `202 { "waiting": true, "position", "run_id", "ahead_title" }` while another big job runs, and the scan continues by itself at its turn. `409` while a run is going. A start or resume asked for while a loudness run waits changes that run: the newest choice is used.
+
+---
+
+## Upgrade YouTube downloads
+
+Admin only. Swaps songs downloaded from YouTube for real slskd copies. See [Upgrade YouTube downloads](features/youtube-upgrade.md). The routes below cover remembering, and rechecking, the songs for which no acceptable slskd copy was found.
+
+### `GET /api/library/youtube-upgrade`
+
+Where things stand: `counts` per state, the `reasons` failed songs failed for, whether a run goes (`running`, `current`, `working`, `waiting_for_downloads`, `downloads_paused`, `analysing`, `analysis_off`, `last_stop`), `nightly`, `slskd` and `trash`. It also has:
+
+```json
+{
+  "no_copy": { "total": 120, "different": 30, "unknown": 75 },
+  "settings": {
+    "formats": ["mp3", "m4a", "ogg", "opus"],
+    "length_percent": 15,
+    "length_seconds": 10,
+    "min_kbps": 256,
+    "min_match": 8,
+    "mix_percent": 50
+  },
+  "recheck": false
+}
+```
+
+`no_copy` counts the failed songs with no acceptable slskd copy (reasons `no_results`, `no_match`, `weak_match`, `low_confidence`, `quality_filtered`, `not_better`, `copy_is_transcode`, `tag_mismatch`, `length_mismatch` and `unreadable`): `different` were judged by rules other than today's, and `unknown` were tried before the rules were remembered. `settings` are today's rules for accepting a copy (the example shows the defaults): the formats allowed, the job's fixed 256 kbps floor, its match score and the three length tolerances. `settings` is `null`, and so is `no_copy.different`, when the settings can't be read. `recheck` is true while the run going is a Recheck.
+
+### `GET /api/library/youtube-upgrade/files`
+
+| Param    | Type    | Required | Description                                                    |
+| -------- | ------- | -------- | -------------------------------------------------------------- |
+| `status` | string  | no       | `waiting` (default), `upgraded`, `failed`, `fine` or `missing` |
+| `reason` | string  | no       | Only the songs that failed for this reason                     |
+| `limit`  | integer | no       | `1–1000`, default `200`                                        |
+
+**Response:** `{ "status", "files": [...] }`. Each file has `file`, `content_key`, `source`, `status`, `reason`, `detail`, `real_kbps`, `tried_at`, `new_file`, `settings` (the rules it was judged by, shaped as above, or `null` when not remembered) and `differs` (whether those rules differ from today's; `null` when not remembered or today's can't be read). `400 bad_status` for another status.
+
+### `GET /api/library/youtube-upgrade/recheck`
+
+| Param    | Type   | Required     | Description                                                          |
+| -------- | ------ | ------------ | -------------------------------------------------------------------- |
+| `which`  | string | no           | `all` (default), `before` or `different`                             |
+| `before` | string | for `before` | An ISO date and time with its offset (the start of a day where the user is) |
+
+**Response:** `{ "count" }`: how many songs a Recheck would try now. `all`: every song with no acceptable slskd copy; `before`: those last tried before `before`; `different`: those judged by rules different from today's (songs with no remembered rules are left out). `400 bad_date` when `which` is `before` and the date is missing or unreadable, `400 bad_which` for another `which`.
+
+### `POST /api/library/youtube-upgrade/recheck`
+
+**Request body:** `{ "which": "all" | "before" | "different", "before"?: "2026-12-10T00:00:00+01:00" }`
+
+Starts a Recheck of the songs `which` picks, the way `POST /api/library/youtube-upgrade/start` starts a run: `{ "started": true, ... }` with the status above, or `202 { "waiting": true, "position", "run_id", "ahead_title", "started": false }` while another big job runs (see [Maintenance](#maintenance)). Its kind on the maintenance line is `youtube_recheck`. Only one Recheck waits at a time: a new request replaces the waiting one's choice.
+
+The list is fixed when it is asked for: only songs last tried before that moment (or before `before`, when that is earlier). Each song tried gets a new date and leaves the list, so a stopped Recheck, or one cut off by a restart, carries on with the songs left when it runs again. It never takes waiting songs, never looks for new ones, and leaves the songs it has not tried as they were. Nothing else rechecks them: not a settings change, not the nightly run.
+
+`400 bad_which` and `400 bad_date` as above, `409 nothing_to_recheck` when no song matches, `409 recheck_running` while another recheck runs (an ordinary run does not refuse it: the recheck waits its turn), and the refusals of `/start`: `409 slskd_off`, `trash_off` or `library_only`.
+
+---
+
+## Maintenance
+
+Admin only. The big library jobs (the Library upgrade, the Doctor's health check, finding broken songs and formats, converting to MP3, the loudness scan and the low-bitrate search) take turns under a memory budget. See [Maintenance](features/maintenance.md). Only one runs at a time. A start route that has to wait answers `202 { "waiting": true, "position", "run_id", "ahead_title" }`, where `position` is the place in line (1 is next), `run_id` is what `DELETE /api/maintenance/runs/{run_id}` removes and [`POST /api/maintenance/runs/{run_id}/move`](#post-apimaintenancerunsrun_idmove) moves, and `ahead_title` is the title of the job just ahead (the running one when it is next), or `null`.
+
+### `GET /api/maintenance`
+
+The whole picture in one reading, as the tick last saw it (the request never waits on a slow job).
+
+**Response:**
+
+```json
+{
+  "checked_at": "2026-12-05T10:15:00+00:00",
+  "memory": {
+    "used": 912261120,
+    "limit": 3221225472,
+    "machine": 17179869184,
+    "source": "cgroup2",
+    "budget": 2737368883,
+    "level": "normal",
+    "setting_gb": 0
+  },
+  "recommendation": { "gb": 3, "parts": [{ "key": "base", "mib": 340 }] },
+  "paused": false,
+  "held": false,
+  "focus": {
+    "on": true,
+    "since": "2026-12-05T10:02:00+00:00",
+    "done": 2,
+    "failed": 0,
+    "waiting_for_job": false,
+    "downloads_stay_paused": false
+  },
+  "running": [
+    {
+      "key": "upgrade:7",
+      "kind": "upgrade_run",
+      "title": "Library upgrade",
+      "done": 120,
+      "total": 900,
+      "step": "",
+      "step_key": "",
+      "eta_seconds": 1800,
+      "heavy": true,
+      "screen": "Upgrade",
+      "section": "library-upgrade",
+      "hand_fix": false
+    }
+  ],
+  "waiting": [
+    {
+      "run_id": "a1b2c3d4e5f6",
+      "kind": "loudness",
+      "title": "Loudness scan",
+      "position": 1,
+      "screen": "Maintenance",
+      "section": "loudness"
+    }
+  ],
+  "interrupted": [
+    {
+      "run_id": "0f9e8d7c6b5a",
+      "kind": "doctor_health",
+      "title": "Doctor health check",
+      "screen": "Maintenance",
+      "section": "doctor",
+      "can_start": true
+    }
+  ],
+  "history": [
+    {
+      "run_id": "112233445566",
+      "kind": "doctor_broken",
+      "title": "Find broken songs",
+      "state": "done",
+      "started_at": "…",
+      "finished_at": "…",
+      "error": null,
+      "error_code": null,
+      "cause_kind": null,
+      "cause_title": null,
+      "cause_state": null
+    }
+  ],
+  "startable": [
+    {
+      "kind": "loudness",
+      "title": "Loudness scan",
+      "screen": "Maintenance",
+      "section": "loudness",
+      "can_start": true
+    }
+  ],
+  "sections": {
+    "library-upgrade": { "count": 12 },
+    "youtube-upgrade": { "count": null },
+    "low-bitrate": { "count": 3 },
+    "doctor": { "count": 2 },
+    "ai-helper": {
+      "running": false,
+      "waiting": 0,
+      "doctor_busy": false,
+      "stale": []
+    }
+  }
+}
+```
+
+`memory.level` is `normal`, `careful` or `hold`; `memory.used`, `limit`, `machine` and `budget` are bytes, or `null` when unknown. `memory.setting_gb` is the saved budget (`0` is automatic; set it with [`POST /api/settings/update`](#post-apisettingsupdate), key `memory_budget_gb`, `0` to `1024`). `running` lists every running task, heavy or not (`heavy` says which), with the board title of its job. A queue job that started but whose task is not seen yet is listed too, with `key` `"run:<run_id>"` and no progress. `step_key` is the Doctor's own step key (the page says it in the reader's language), else empty. `waiting` is the queue in order. `paused` is true while the queue is paused by hand (see [`POST /api/maintenance/pause`](#post-apimaintenancepause)); `held` is true while memory is too full for the next job to start and jobs are waiting. `history` keeps the last 30 finished runs with their `state`: `done`, `stopped`, `failed`, `skipped` (a job it needed failed or was stopped first; `error` says which, as `"<title> failed"` or `"<title> stopped"`, and `cause_kind`, `cause_title` and `cause_state` (`failed` or `stopped`) give the same in parts, or `null` on other rows and on rows saved before them) or `interrupted` (stopped by a restart and could not start again). When a waiting run's start was refused, `error` is the refusal in plain words and `error_code` its code (for example `formats_none`), else `null`. `503` while Downtify is starting.
+
+`focus` is Focus mode (see [`POST /api/maintenance/focus`](#post-apimaintenancefocus)). `since` is when it was turned on, or `null` while it is off. `done` and `failed` count the jobs that ended that way since then. `waiting_for_job` is true while it is on and no job has run yet. `downloads_stay_paused` is true when normal downloads stay paused after Focus, because the user or Downtify paused them.
+
+`section` is the id of the section of the Maintenance page a job belongs to (`library-upgrade`, `youtube-upgrade`, `low-bitrate`, `doctor`, `loudness`, `ratings` or `artist-pictures`), or empty for a job without one; `screen` is `"Maintenance"` for those. `hand_fix` is true on running rows of a fix asked for by hand, one song or group at a time (a Doctor merge, Replace audio): the page doesn't open their section by itself. `sections` holds what the sections' headers say. `count` is the number the header shows: songs that can be improved, failed YouTube downloads, songs in the last low-bitrate report, or problems the Doctor's last health check found (its own badges added up). It is `null` when nothing was scanned yet or it is not known. The counts are kept a few seconds. `ai-helper` is read fresh every time: `running` says whether the Doctor's AI helper is on, `waiting` how many of its suggestions wait for **Apply**, `doctor_busy` whether a Doctor job runs, and `stale` which Doctor sections are out of date after a repair (their repairs wait for a new health check).
+
+---
+
+### `POST /api/maintenance/start/{kind}`
+
+Start a job that needs no choices, or put it in line. `kind` is one of `doctor_health`, `doctor_broken`, `doctor_formats`, `loudness`, `ratings` or `artist_art_sharpen`; any other name is `404` (the other jobs are started from their own screens). Answers what the job's own start route answers, or `202 { "waiting": true, "position", "run_id", "ahead_title" }` when it has to wait. `409` when the same job is already running (`{ "detail": { "code": "doctor_busy" } }` for a Doctor job).
+
+---
+
+### `DELETE /api/maintenance/runs/{run_id}`
+
+Take a waiting or interrupted run off the lists. Answers `{ "removed": "<run_id>" }`; `404` when there is no such run. A run that is already running is stopped from its own screen instead.
+
+---
+
+### `POST /api/maintenance/runs/{run_id}/move`
+
+Move a waiting run to another place in the queue.
+
+**Body:**
+
+```json
+{ "position": 1 }
+```
+
+`position` counts from 1 (next); a number past the end puts the run last. Answers `{ "moved": "<run_id>" }`. The new order is saved and kept after a restart. `404` when the run is not waiting (it is unknown, was removed, or has already started); the queue is then left as it was.
+
+---
+
+### `POST /api/maintenance/pause`
+
+Pause or resume the queue. While it is paused, the running job finishes and no waiting job starts. Downloads are not paused. Scheduled runs still join the end of the queue. Pausing the queue also turns [Focus mode](#post-apimaintenancefocus) off, so downloads don't wait for a queue that stands still.
+
+**Body:**
+
+```json
+{ "paused": true }
+```
+
+Answers `{ "paused": true }` (or `false`). The choice is saved and kept after a restart.
+
+---
+
+### `POST /api/maintenance/focus`
+
+Turn Focus mode on or off. While it is on, normal downloads and watch checks wait, and the running job gets every download slot. It starts no job by itself.
+
+**Body:**
+
+```json
+{ "on": true }
+```
+
+Answers the `focus` object of [`GET /api/maintenance`](#get-apimaintenance). Asking for what it already is changes nothing.
+
+Turning it on resumes a paused maintenance queue. If the user had paused downloads, that pause is lifted while Focus is on, so the jobs can download, and it comes back afterwards. A pause Downtify made itself (low disk space, slskd offline, the Doctor's slskd scan) is left alone, and the jobs that download wait for it as usual.
+
+Focus ends by itself 15 seconds after the last job, once at least one job has run. It also ends when the maintenance queue is paused, when downloads are resumed with [`POST /api/queue/resume`](#post-apiqueueresume), and when the running job has been paused for 10 minutes. It is kept after a restart. `500` when it can't be saved (it then stays off); `503` while Downtify is starting.
+
+---
+
+## Diagnostics
+
+Admin only. See [Export Diagnostics](features/diagnostics.md).
+
+### `GET /api/diagnostics/export`
+
+One plain-text file (`text/plain`, sent as the attachment `downtify-diagnostics-<date>-<time>.txt`) with the system summary, which features are on, the settings and notification settings, the environment variables Downtify reads and about the last 1 MB of the log. Passwords, API keys, tokens, webhook links, cookies and email addresses are replaced by `<removed>`.
 
 ---
 
@@ -2818,11 +3150,13 @@ The signed-in account's stats over a period.
   "to": "2026-12-02",
   "unit": "day",
   "tracked_since": "2026-11-20T18:02:11+00:00",
+  "years": [2026],
   "listening": {
     "plays": 212,
     "seconds": 50340,
     "tracks": 131,
     "artists": 48,
+    "albums": 37,
     "top_artists": [{ "name": "Portishead", "plays": 31, "seconds": 8120 }],
     "top_albums": [
       { "name": "Dummy", "artist": "Portishead", "plays": 19, "seconds": 4940 }
@@ -2858,11 +3192,101 @@ The signed-in account's stats over a period.
 }
 ```
 
+- `years`: the years the account has plays in, in the viewer's days, oldest first — the page's [Your year in music](features/stats.md#your-year-in-music) cards (see [`GET /api/stats/year`](#get-apistatsyear)).
 - `from` / `to`: the first and last day covered, in the viewer's days (`from` is the first play or download for all time). `unit` is what one entry of `series` covers: `day` (7 and 30 days), `week` (90 days: seven days ending `to`, the first one cut at `from`), `month` (365 days: calendar months) — for all time, `day` up to a month of history, `week` up to 26 weeks, `month` beyond.
 - `tracked_since`: the account's first recorded play (any period), `null` when it has none — the page's "start now" note.
-- `listening`: plays in the period. `seconds` adds up the songs' lengths; `tracks` and `artists` count different ones. The top lists hold 10 entries, most plays first, then the longest listened, then by name; a song is grouped by artist and title (`(Remastered)` and `feat.` dropped), an album by artist and title (edition suffixes dropped). `genres`: the 12 biggest by plays (spellings differing only in case merged), `other_genres` the rest added up, `no_genre` the plays of songs without one.
+- `listening`: plays in the period. `seconds` adds up the songs' lengths; `tracks`, `artists` and `albums` count different ones. The top lists hold 10 entries, most plays first, then the longest listened, then by name; a song is grouped by artist and title (`(Remastered)` and `feat.` dropped), an album by artist and title (edition suffixes dropped). `genres`: the 12 biggest by plays (spellings differing only in case merged), `other_genres` the rest added up, `no_genre` the plays of songs without one.
 - `downloads`: the songs the account came to own in the period (see [What counts as a download](features/stats.md#what-counts-as-a-download)) and are still in the library, their size now, and the 10 artists with the most of them.
 - `series`: plays, seconds, songs downloaded and their bytes per `unit`, oldest first.
+
+---
+
+### `GET /api/stats/year`
+
+The signed-in account's [Your year in music](features/stats.md#your-year-in-music): its plays in one calendar year, counted and grouped as for [`GET /api/stats`](#get-apistats).
+
+| Parameter | Type    | Required | Description                                                                                                                  |
+| --------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `year`    | integer | no       | From `2000` to next year (default: the viewer's current year); anything else is `400`                                        |
+| `tz`      | integer | no       | The viewer's UTC offset in minutes east of UTC, as for `GET /api/stats`: the year runs from its 1 January to its 31 December |
+
+**Response:**
+
+```json
+{
+  "year": 2026,
+  "from": "2026-01-01",
+  "to": "2026-12-04",
+  "years": [2025, 2026],
+  "since": null,
+  "totals": {
+    "plays": 1643,
+    "seconds": 411641,
+    "songs": 51,
+    "artists": 16,
+    "albums": 20
+  },
+  "top_artists": [
+    {
+      "name": "Massive Attack",
+      "plays": 228,
+      "seconds": 63410,
+      "cover_file": "Massive Attack/Mezzanine/01 - Angel.mp3"
+    }
+  ],
+  "top_songs": [
+    {
+      "title": "Kiara",
+      "artist": "Bonobo",
+      "album": "Black Sands",
+      "plays": 57,
+      "seconds": 13110,
+      "cover_file": "Bonobo/Black Sands/01 - Kiara.mp3"
+    }
+  ],
+  "top_albums": [
+    {
+      "name": "Mezzanine",
+      "artist": "Massive Attack",
+      "plays": 228,
+      "seconds": 63410,
+      "cover_file": "Massive Attack/Mezzanine/01 - Angel.mp3"
+    }
+  ],
+  "genres": [{ "name": "Electronic", "plays": 489, "seconds": 120020 }],
+  "other_genres": { "count": 0, "plays": 0, "seconds": 0 },
+  "no_genre": { "plays": 0, "seconds": 0 },
+  "months": [{ "month": 1, "plays": 174, "seconds": 43200 }],
+  "busiest_day": { "date": "2026-08-15", "plays": 46, "seconds": 12128 },
+  "first_song": {
+    "title": "Teardrop",
+    "artist": "Massive Attack",
+    "album": "Mezzanine",
+    "played_at": "2025-12-31T23:21:00+00:00",
+    "date": "2026-01-01",
+    "cover_file": "Massive Attack/Mezzanine/03 - Teardrop.mp3"
+  },
+  "new_artists": {
+    "count": 9,
+    "top": [
+      {
+        "name": "Daft Punk",
+        "plays": 185,
+        "seconds": 47300,
+        "cover_file": "Daft Punk/Discovery/01 - One More Time.mp3"
+      }
+    ]
+  },
+  "streak": { "days": 52, "first": "2026-06-01", "last": "2026-07-22" }
+}
+```
+
+- `from` / `to`: the year's first and last day, in the viewer's days; `to` is today while the year runs. `years`: the years the account has plays in (as in `GET /api/stats`). `since`: the day of the account's first play ever when it falls inside the year after 1 January (the page says "Since"), else `null`.
+- `totals`: plays, the songs' lengths added up (`seconds`), and how many different songs, artists and albums. The top lists hold 5 entries each, ranked and grouped as in `GET /api/stats`; `cover_file` is a library file whose embedded cover shows the song, album or artist ([`GET /cover`](#get-cover)), `null` when the library has none (or only songs hidden from the caller). `genres`, `other_genres` and `no_genre` as in `GET /api/stats`.
+- `months`: 12 entries, January first. `busiest_day`: the day with the most plays (then the most listened, then the earliest). `first_song`: the year's first play, with the viewer's `date`. `streak`: the longest run of consecutive days with a play (the earliest of equally long ones). Each is `null` in a year without plays.
+- `new_artists`: the artists whose first play ever, in the account's whole history, is in the year: how many, and the 5 played most that year.
+
+The share image is drawn by the page itself; nothing about it reaches the server.
 
 ---
 
@@ -2978,13 +3402,104 @@ Where to buy a song, an album or an artist's music, to support them — the **Su
 
 ### `GET /api/music-video`
 
-Client. The music video saved for a library song (see [Music Videos](features/music-videos.md)): `?file=` the song's library path. **Response:** `{ "video": "Artist/Album/03 - Song-video.mp4", "url": "/api/music-video/file?file=…", "crop": { "width": 464, "height": 360, "x": 88, "y": 0, "video_width": 640, "video_height": 360 } }` — `crop` is the picture's box when black bars are burnt into the video (measured with ffmpeg the first time it is asked for, if not when it was saved), `null` when there are none; `404` when the song has none (or isn't in the library, or is hidden from you).
+Client. The music video saved for a library song (see [Music Videos](features/music-videos.md)): `?file=` the song's library path. **Response:** `{ "video": "Artist/Album/03 - Song-video.mp4", "url": "/api/music-video/file?file=…", "crop": { "width": 464, "height": 360, "x": 88, "y": 0, "video_width": 640, "video_height": 360 }, "video_id": "dQw4w9WgXcQ" }` — `video_id` is the YouTube video it came from (`""` for a video file found already in place), `crop` is the picture's box when black bars are burnt into the video (measured with ffmpeg the first time it is asked for, if not when it was saved), `null` when there are none; `404` when the song has none (or isn't in the library, or is hidden from you).
 
 ---
 
 ### `GET /api/music-video/file`
 
 Client. That video itself (`?file=` the song's library path, not the video's), with `Range` support for seeking. `404` as above.
+
+---
+
+### `GET /api/music-videos`
+
+Client. Every music video saved in the library that you can see (the Library's **Videos** tab, see [Music Videos](features/music-videos.md#the-videos-tab)), the most recently saved first. A song hidden from you, or whose video file is gone, is left out. **Response:**
+
+```json
+{
+  "videos": [
+    {
+      "file": "a-ha/Hunting High and Low/Take On Me.mp3",
+      "video": "a-ha/Hunting High and Low/Take On Me-video.mp4",
+      "video_id": "djV11Xbc914",
+      "added_at": "2026-12-06 14:03:11",
+      "crop": null,
+      "url": "/api/music-video/file?file=…",
+      "poster": "/api/music-video/poster?file=…&v=djV11Xbc914",
+      "duration": 244.0,
+      "width": 1440,
+      "height": 1080,
+      "song": {
+        "file": "a-ha/Hunting High and Low/Take On Me.mp3",
+        "title": "Take On Me",
+        "artist": "a-ha",
+        "album": "Hunting High and Low",
+        "…": "…"
+      }
+    }
+  ]
+}
+```
+
+`song` is the song's row, as in [`GET /tracks`](#get-tracks). `crop` is as in [`GET /api/music-video`](#get-apimusic-video). `duration`, `width` and `height` are `null` until the video's picture has been made: the first answer starts making the missing ones in the background (ffmpeg), and the next lists them.
+
+---
+
+### `GET /api/music-video/poster`
+
+Client. A frame of the song's music video as a JPEG (at most 960 px wide, black bars cropped away), made by ffmpeg the first time it is asked for and kept in `<data>/video_posters`: `?file=` the song's library path, `?v=` the value in the `poster` link of [`GET /api/music-videos`](#get-apimusic-videos), which changes with the video so the browser may keep the picture for a week. `404` when the song has no video, the picture can't be made, or the song is hidden from you.
+
+---
+
+### `GET /api/music-video/search`
+
+Client. YouTube Music's music videos for a search (the search page's **Music videos**, see [Music Videos](features/music-videos.md#from-the-search-results)): `?query=` and `?limit=` (1–30, default 12). **Response:** a list, in YouTube Music's order:
+
+```json
+[
+  {
+    "video_id": "djV11Xbc914",
+    "title": "Take On Me (Official Video)",
+    "song_title": "Take On Me",
+    "artists": ["a-ha"],
+    "song_artists": ["a-ha"],
+    "duration": "4:04",
+    "duration_seconds": 244,
+    "thumbnail_url": "https://i.ytimg.com/vi/djV11Xbc914/hqdefault.jpg",
+    "official": true,
+    "views": "2.5B",
+    "url": "https://www.youtube.com/watch?v=djV11Xbc914",
+    "library": {
+      "file": "a-ha/Take On Me.mp3",
+      "title": "Take On Me",
+      "artist": "a-ha",
+      "has_video": true,
+      "saved": true
+    }
+  }
+]
+```
+
+`song_title` is the title without decorations like "(Official Video)"; `artists` uploaded the video and `song_artists` sing the song — the same, except for a fan's upload titled "Artist - Title", which names the song's artist itself. `official` marks the artist's own music video. `library` is the library song the video belongs to (the song downloaded from this very video, else the same title and artist, among the songs you can see), with `has_video` when it has a music video saved and `saved` when this one is it; `null` when the library doesn't have the song. Answers `[]` for an empty query; refused in [library-only mode](features/library-only.md).
+
+---
+
+### `GET /api/music-video/preview`
+
+Client. A small copy of a YouTube video, to watch before saving it: `?video_id=` and, when known, `?duration=` (seconds, to refuse a long video before fetching anything). The first request fetches it into `<data>/video_preview_cache` — YouTube's 360p MP4 when there is one, else a picture of at most 480p merged with the sound — and later ones are served from disk, with `Range` support for seeking. The cache is pruned least-recently-used past `DOWNTIFY_VIDEO_PREVIEW_CACHE_MB` (default 512), one fetch at a time. `400` for a malformed id or a video longer than the length limit for streaming, `503` when YouTube can't provide it.
+
+---
+
+### `GET /api/music-video/song`
+
+Client. The song a music video belongs to, found on YouTube Music: `?title=` (the card's `song_title`), `?artist=` (repeatable: `song_artists`), `?duration=` (seconds; the closest length wins) and `?video_id=`. **Response:** a song row like [`GET /api/songs/search`](#get-apisongssearch)'s, with `download_by_metadata: true` and, when `video_id` is a video id, `music_video_id`. Sent to [`POST /api/download/url`](#post-apidownloadurl) as its body, it downloads the song and then saves that video next to it (whether **Download music videos** is on or not). `404` when YouTube Music has no song with that title and artist.
+
+---
+
+### `POST /api/music-video/download`
+
+Client. Save a video as the music video of a song already in the library. **Body:** `{ "video_id": "djV11Xbc914", "file": "a-ha/Take On Me.mp3" }` (`file` as `GET /tracks` lists it). It is named and formatted like the videos saved with downloads, replaces the one the song had (deleted once the new one is in; a failed download leaves it as it was), and answers once it is saved: `{ "file": "a-ha/Take On Me.mp3", "video": "a-ha/Take On Me-video.mp4", "video_id": "djV11Xbc914" }`. Asking again while it downloads waits for the same download. `400` for a malformed video id, `403` when the song already has another video and you aren't an admin, `404` when the song isn't in the library or is hidden from you, `502` when YouTube gave no video, `507` when your [storage quota](features/storage-quotas.md) is full. Logged in the activity log as a download.
 
 ---
 
@@ -3167,13 +3682,15 @@ Add a watch. Triggers an immediate initial download.
 }
 ```
 
-| `url`                                                     | Creates                                                                                                                         |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Spotify playlist URL                                      | A playlist watch                                                                                                                |
-| Public Deezer playlist URL (`deezer.com/playlist/…`)      | A playlist watch                                                                                                                |
-| YouTube Music playlist URL (`…/playlist?list=…`)          | A playlist watch                                                                                                                |
-| Spotify artist URL                                        | An artist watch (resolved to the matching YouTube Music artist — see [Artist Watch](features/playlist-monitor.md#artist-watch)) |
-| YouTube Music artist URL (`…/channel/UC…` or `…/@handle`) | An artist watch                                                                                                                 |
+| `url`                                                                                                                            | Creates                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Spotify playlist URL                                                                                                             | A playlist watch                                                                                                                |
+| Public Deezer playlist URL (`deezer.com/playlist/…`)                                                                             | A playlist watch                                                                                                                |
+| YouTube Music playlist URL (`…/playlist?list=…`)                                                                                 | A playlist watch                                                                                                                |
+| ListenBrainz weekly playlist (`listenbrainz.org/user/<name>/recommendations/#weekly-exploration`, `#weekly-jams`, `#daily-jams`) | A playlist watch that moves to each new one ([Weekly playlists](features/listenbrainz.md#weekly-playlists))                     |
+| ListenBrainz playlist URL (`listenbrainz.org/playlist/<id>`)                                                                     | A playlist watch                                                                                                                |
+| Spotify artist URL                                                                                                               | An artist watch (resolved to the matching YouTube Music artist — see [Artist Watch](features/playlist-monitor.md#artist-watch)) |
+| YouTube Music artist URL (`…/channel/UC…` or `…/@handle`)                                                                        | An artist watch                                                                                                                 |
 
 An artist watch also takes:
 
@@ -3242,6 +3759,47 @@ Trigger an immediate check for a specific playlist outside the normal schedule.
 **Response:** `{ "downloaded": 3 }`
 
 ---
+
+### `GET /api/monitor/progress`
+
+How far each watch has got: its songs in the library (`done`), failing (`failed`, tried again later) and not tried yet (`to_go`) — see [Download progress](features/playlist-monitor.md#download-progress). For an artist watch the songs are the tracks of the releases it downloads that are out; `unread` counts its releases whose track list isn't read yet (not in `total`). For a playlist they are its tracks at the last check. `repeats` counts songs the watch downloaded more than once. A user gets their own watches; an admin every watch. Podcast watches are left out.
+
+**Response:**
+
+```json
+{
+  "watches": [
+    {
+      "id": 1,
+      "kind": "artist",
+      "done": 140,
+      "failed": 12,
+      "to_go": 48,
+      "total": 200,
+      "unread": 3,
+      "repeats": 0
+    }
+  ],
+  "totals": {
+    "artist": {
+      "done": 140,
+      "failed": 12,
+      "to_go": 48,
+      "total": 200,
+      "unread": 3,
+      "repeats": 0
+    },
+    "playlist": {
+      "done": 0,
+      "failed": 0,
+      "to_go": 0,
+      "total": 0,
+      "unread": 0,
+      "repeats": 0
+    }
+  }
+}
+```
 
 ### `GET /api/monitor/stats`
 
@@ -3879,12 +4437,12 @@ Who this server is, signing in, and pairing apps — see [Users & Sign-in](featu
 
 **Who may call what.** Every request needs a signed-in user, except the public routes below — unless `DOWNTIFY_DISABLE_AUTH` is `true`: then a request without credentials is the first admin's, `POST /api/auth/login`, `/api/users…` and changing your username or password answer `409`, and device tokens and the same-site check work as usual. A request that sends a revoked device token gets `401` even on a public route, so an app learns it was unpaired.
 
-| Scope  | Credentials                                                                                                        | Covers                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------ | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public | none                                                                                                               | The web app's own files, `GET /api/health`, `GET /api/version`, `GET /api/server/info`, `GET /api/auth/status`, `GET /api/auth/oidc` and `/api/auth/oidc/callback` (when configured), `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/pair`, `POST /api/auth/token`                                                                                                                                             |
-| Client | a device token (`Authorization: Bearer dtfy_…`), a signed URL (reads only), a WebSocket ticket, or any web session | Library and media reads (`/tracks`, `/list`, `/playlists`, `/lyrics`, `/cover`, `/playlist-cover`, `/downloads/…`, `/media/…`), `/api/v1/…`, search and link resolving, previews, `POST /api/download/url\|batch\|album`, likes, Discover and listens, podcast reads, episode downloads and playback, the queue and monitor lists (read), `GET /api/me`, `POST /api/activity/playback`, `POST /api/auth/ws-ticket`, `WS /api/ws` |
-| User   | a web session of any user (the `downtify_session` cookie)                                                          | Client, plus your own account (`/api/me…`), your paired devices and pairing (`/api/auth/devices…`, `/api/auth/pairing…`)                                                                                                                                                                                                                                                                                                         |
-| Admin  | a web session of an **admin**                                                                                      | Everything else: settings, cookies, deleting files and playlists, library upgrade/reconcile/archive, hiding songs from users, queue changes, monitor and podcast subscription changes, artist photo/bio edits, CSV import, renaming the server, users, the activity log, signing everyone out                                                                                                                                    |
+| Scope  | Credentials                                                                                                        | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------ | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public | none                                                                                                               | The web app's own files, `GET /api/health`, `GET /api/version`, `GET /api/server/info`, `GET /api/auth/status`, `GET /api/auth/oidc` and `/api/auth/oidc/callback` (when configured), `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/pair`, `POST /api/auth/token`                                                                                                                                                                                                          |
+| Client | a device token (`Authorization: Bearer dtfy_…`), a signed URL (reads only), a WebSocket ticket, or any web session | Library and media reads (`/tracks`, `/list`, `/playlists`, `/lyrics`, `/cover`, `/playlist-cover`, `/downloads/…`, `/media/…`), `/api/v1/…`, search and link resolving, previews, `POST /api/download/url\|batch\|album`, likes, Discover and listens, podcast reads, episode downloads and playback, the queue and monitor lists (read), `GET /api/me`, `POST /api/activity/playback`, `GET /api/playback/sessions`, `POST /api/playback/transfer`, `POST /api/playback/command`, `GET|POST|DELETE /api/playback/sync`, `POST /api/playback/sync/leave\|lead\|output`, `POST /api/auth/ws-ticket`, `WS /api/ws` |
+| User   | a web session of any user (the `downtify_session` cookie)                                                          | Client, plus your own account (`/api/me…`), your paired devices and pairing (`/api/auth/devices…`, `/api/auth/pairing…`)                                                                                                                                                                                                                                                                                                                                                                      |
+| Admin  | a web session of an **admin**                                                                                      | Everything else: settings, cookies, deleting files and playlists, library upgrade/reconcile/archive, hiding songs from users, queue changes, monitor and podcast subscription changes, artist photo/bio edits, CSV import, renaming the server, users, the activity log, signing everyone out                                                                                                                                                                                                 |
 
 Without credentials: `401` (`WWW-Authenticate: Bearer`). A normal user's browser calling an admin route: `403` `{"detail": "This needs an admin"}`; a device calling a route that needs a browser: `403` `{"detail": "This needs a signed-in browser"}`. A cookie-authenticated change (`POST`/`PUT`/`PATCH`/`DELETE`, or the WebSocket) whose `Origin`/`Referer` is another site: `403`. CORS allows any origin **without** credentials, so a web session only works from Downtify's own page.
 
@@ -4157,7 +4715,7 @@ User. Unpairs every app of yours and ends every web session of yours, this one i
 
 ### `GET /api/users`
 
-Admin. Every account, by username: the `user` shape plus `devices` (how many apps it has paired).
+Admin. Every account, by username: the `user` shape plus `devices` (how many apps it has paired) and, once the account has one, `folder` — the folder its downloads go into inside the music folder when **Separate folder for each user** is on (see [A Folder for Each User](features/user-folders.md)).
 
 ---
 
@@ -4293,6 +4851,96 @@ Admin. What each browser tab and app is playing — the players that reported in
 ### `POST /api/activity/playback`
 
 Client. A player says what it plays: `{ "player": "<id stable for this player>", "state": "playing" | "paused" | "stopped", "track": { "title", "artist", "album", "file" or "track_id", "duration" }, "position": 42 }`. Send it when a song starts, on pause/resume and stop, and about every 30 seconds while playing. A new song adds a `playback` entry to the log; the rest only update `GET /api/activity/now`. `400` for an unknown `state`, or no `file`/`track_id` (except for `stopped`). **Response:** `{ "ok": true }`.
+
+A web player may add `"device_name"` (optional text, one line, 40 characters at most): the name its user gave the device (_Name of this device_ in the Devices panel). It becomes the player's `client` in [`GET /api/playback/sessions`](#get-apiplaybacksessions) and the `from` / `to` of orders, in place of the host name the network gives the client's address or `Firefox on Linux`; a paired app keeps its own name. `POST /api/playback/command` and `POST /api/playback/transfer` take the same field.
+
+A player may add `"volume"` (optional, a number from `0` to `1`, kept to two decimals): its own volume, the level the user set on that device. It shows as `volume` in [`GET /api/playback/sessions`](#get-apiplaybacksessions) and in the `playback_state` frames, so the account's other devices can show it and set it with [`POST /api/playback/command`](#post-apiplaybackcommand). A report without it keeps the last one sent; a value that isn't a number is ignored and one outside the range is clamped. Players that don't send it work as before.
+
+A player may add its queue, for [Continue here](#get-apiplaybacksessions) on the account's other devices: `"queue": { "items": [track, …], "index": 3 }`, its songs (same shape as `track`; songs without `file` or `track_id` are dropped) and which one plays. The server keeps at most 500 songs, cut around the playing one. A report without `queue` keeps the last one sent, so send it when the queue or the song changes, not with every heartbeat; `"items": []` clears it. Players that don't send it work as before.
+
+---
+
+### `GET /api/playback/sessions`
+
+Client. The signed-in user's own players (browser tabs, apps) that reported in the last 90 seconds, latest first — what the web player's **Continue here** offers. Never another account's players, admins included. `player` (query, optional) is the caller's own player id, as it sends it in reports: that entry comes back with `current: true`.
+
+```json
+[
+  {
+    "id": "8uz4d35zjpn2:3f6c…",
+    "player": "3f6c…",
+    "client": "Pixel 8",
+    "track": {
+      "title": "Roads",
+      "artist": "Portishead",
+      "track_id": "t7b255c87668ba03b",
+      "file": "Portishead/Dummy/Roads.mp3",
+      "duration": 305.0
+    },
+    "paused": false,
+    "position": 54.2,
+    "queue": {
+      "items": [{ "title": "Mysterons", "file": "…", "track_id": "…" }],
+      "index": 0
+    },
+    "started_at": "2026-09-27T19:10:03+00:00",
+    "seconds_ago": 12,
+    "current": false
+  }
+]
+```
+
+`position` is where the song should be now: the reported position plus the time since, while playing (never past `duration`). `queue` is `null` when the player sent none. `volume` (`0` to `1`) is the player's own volume as it last reported it; the field is missing for a player that never said (an older client). Songs carry both `file` and `track_id` when the library knows them, whichever the player reported, so the web player can load what an app plays and the other way round.
+
+---
+
+### `POST /api/playback/transfer`
+
+Client. Body `{ "id": "<a session id>" }`: this device took over that player's song (after loading it from [`GET /api/playback/sessions`](#get-apiplaybacksessions)). The user's sockets get a [`playback_transferred`](#ws-apiws) frame; the player it names pauses. `404` for an id that isn't one of the user's current players. **Response:** `{ "ok": true }`.
+
+---
+
+### `POST /api/playback/command`
+
+Client. Drives one of the user's own players from another device (remote control). Body `{ "id": "<a session id>", "action": "pause" }`, where `id` is an `id` of [`GET /api/playback/sessions`](#get-apiplaybacksessions) and `action` is one of:
+
+| `action` | Needs | Effect |
+|----------|-------|--------|
+| `play`, `pause` | | Resume or pause the song |
+| `next`, `previous` | | Skip within the player's queue |
+| `seek` | `position` (seconds, a number `>= 0`) | Jump to that position |
+| `load` | `queue` (`{ "items": [track, …], "index": 0 }`), optional `position` (seconds, default `0`) | Replace the player's queue and play the song at `index` from `position` |
+| `volume` | `level` (a number from `0` to `1`) | Set the player's own volume, the same way its volume slider does (and keep it like that setting), then report it back. Nothing else moves: a synchronized group neither passes it on nor takes it from the leader |
+
+The queue is cleaned like the one in a playback report, and each song gets both `file` and `track_id` when the library knows them. The user's sockets get a [`playback_command`](#ws-apiws) frame; the player whose id it is carries it out. `400` for an unknown action, a `seek` without `position`, a negative or non-numeric `position`, a `load` without a usable `queue`, or a `volume` without a `level` between `0` and `1`; `404` for an id that isn't one of the user's current players. A `volume` order also takes the `id` of a connected device that plays nothing (a `presence` entry's `id`, a silent group member for example), which has no session. **Response:** `{ "ok": true }`.
+
+### `GET /api/playback/sync`
+
+Client. The account's [synchronized playback](#post-apiplaybacksync) group, or `null`. A group whose leader is gone is handed over (or ended) first. **Response:** `{ "id": "k3Xq9w", "leader": { "id": "…", "player": "…" }, "members": [{ "id": "…", "player": "…", "output": true }, …] }`: `members` includes the leader, first, then the other devices in the order they were asked for.
+
+### `POST /api/playback/sync`
+
+Client. Body `{ "leader": "<a session id>", "members": ["<a session id>", …] }` (ids of [`GET /api/playback/sessions`](#get-apiplaybacksessions)): the account's players play the same song at the same time, the **leader** giving the tempo and the others (the **followers**) catching up. One group per account; a new one replaces the old. `404` for an id that isn't one of the user's current players, `400` for fewer than two distinct devices (leader included). The account's sockets get a [`playback_sync`](#ws-apiws) frame. **Response:** the group, as above.
+
+Players do the rest over the [WebSocket](#ws-apiws): the leader sends `sync_state`, everyone measures the server clock with `clock_ping`. The group lives in memory and ends when fewer than two devices are left.
+
+### `POST /api/playback/sync/leave`
+
+Client. Body `{ "id": "<a session id>" }`: that device leaves the group. When the leader leaves, the first member after it takes over (the music goes on) and the frame carries a `handover` with `reason: "leave"`; the group ends when fewer than two devices are left. The account's sockets get a `playback_sync` frame. **Response:** the group as it stands, or `null` when it ended.
+
+### `POST /api/playback/sync/lead`
+
+Client. Body `{ "id": "<a session id>", "take"?: true }`: a member asks to become the leader, for a leader that went silent without saying goodbye (a crash, a lost network). Granted (`200`, the group with that member leading and a `playback_sync` frame with `handover`) only when the leader relayed no `sync_state` for 4 seconds although its last one said it was playing, or when it is no longer one of the account's players. `409` while the leader is still there, `404` for an id that isn't in the account's group. With `"take": true` the lead is granted at once, whatever the leader does (the device the user touches leads, for example a follower that starts another song): no silence is needed, the frame carries a `handover` with `reason: "take"` (the queue as last read from the old leader, so the new one can carry on with it), and the old leader stays a member, right after the new one, and becomes a follower. Asking for the lead of a group you already lead changes nothing. With `"claim": true` (a device the user pressed play on, or started a song on, while the leader is a *forgotten* device) the lead is granted (the frame carries a `handover` with `reason: "claim"`), and the sound goes to that member alone, only when the leader has been paused for over 10 minutes or is no longer one of the account's players; `409` otherwise (the order then goes to the leader as a `POST /api/playback/command`). **Response:** the group.
+
+### `POST /api/playback/sync/output`
+
+Client. Body `{ "ids": ["<a member id>", …] }` or `{ "ids": "all" }`: only those members of the account's group **sound**; the others keep following (they show the shared playback, can drive it and stay aligned) but don't play: they download nothing and only show the shared playback. Every member of a group carries `output` (`true` when it sounds). The leader always sounds: when it isn't listed, the first listed member takes over the lead and the frame carries a `handover` with `reason: "output"`: the queue is read again from the old leader just before, so the music goes on with the whole queue on the new leader. `404` for an id outside the group (or when there is no group), `400` for an empty list. The account's sockets get a `playback_sync` frame. **Response:** the group.
+
+### `DELETE /api/playback/sync`
+
+Client. Ends the group. The account's sockets get `{ "type": "playback_sync", "group": null }`. **Response:** `{ "ok": true }`.
+
+When a leader leaves or drops off the list of players, the server hands the group over without waiting for a request: the first member after it becomes the leader, the old leader leaves `members`, and every socket gets the new group with a `handover`. A leader that reports `stopped` is given 5 seconds to report `playing` or `paused` again (a song change or the end of a song looks like that) before this happens. A follower's `stopped` never removes it from the group: it leaves with [`/leave`](#post-apiplaybacksyncleave), or once it has been gone from the list of players for 90 seconds. Below two members the group ends.
 
 ---
 
@@ -4763,6 +5411,130 @@ Paths must start with `/api/v1/tracks/`, `/downloads/`, `/media/`, `/cover` or `
 
 ---
 
+## ListenBrainz
+
+Each account's own plays sent to its own ListenBrainz profile ([ListenBrainz](features/listenbrainz.md)). Every route is the signed-in account's own, admins included; the token is never sent back.
+
+### `GET /api/me/listenbrainz`
+
+User. The account's settings and how sending goes:
+
+```json
+{
+  "enabled": true,
+  "navidrome_sends": false,
+  "token_set": true,
+  "token_hint": "4444",
+  "server": "",
+  "default_server": "https://api.listenbrainz.org",
+  "user_name": "me",
+  "refused": false,
+  "sending": true,
+  "sent": 120,
+  "last_sent": "2026-12-07T12:00:00+00:00",
+  "last_error": "",
+  "pending": 0
+}
+```
+
+`sending` is `enabled` with a token, `navidrome_sends` off and the token not `refused`. `pending` counts the plays waiting to be sent.
+
+### `PUT /api/me/listenbrainz/token`
+
+User. Body `{"token": "...", "server": ""}`. The token is checked with ListenBrainz (`/1/validate-token`) and saved only if it works; saving one turns sending on. `server` is empty for listenbrainz.org, or the address of a server speaking the ListenBrainz API. An empty `token` removes it and the waiting plays. Answers the status above; `400` when ListenBrainz refuses the token or the address isn't `http(s)://`, `502` when ListenBrainz can't be reached.
+
+### `PATCH /api/me/listenbrainz`
+
+User. Body `{"enabled": bool, "navidrome_sends": bool}` (either). With `navidrome_sends` on, nothing is sent; plays waiting when sending stops are dropped. Answers the status above.
+
+### `GET /api/me/listenbrainz/discovery`
+
+User. The weekly playlists ListenBrainz makes for the account ([Weekly playlists](features/listenbrainz.md#weekly-playlists)), and which of them the account watches:
+
+```json
+{
+  "user_name": "me",
+  "playlists": [
+    {
+      "kind": "weekly-exploration",
+      "name": "Weekly Exploration",
+      "url": "https://listenbrainz.org/user/me/recommendations/#weekly-exploration",
+      "watch": {
+        "id": 12,
+        "name": "Weekly Exploration (me)",
+        "enabled": true,
+        "mode": "unless_played",
+        "weeks": 4,
+        "out": 3,
+        "kept": 10,
+        "trashed": 7
+      }
+    }
+  ],
+  "interval_minutes": 720,
+  "trash_on": true,
+  "admin": true,
+  "navidrome_on": true,
+  "last_run": "2026-12-07T12:00:00+00:00"
+}
+```
+
+`kind` is `weekly-exploration`, `weekly-jams` or `daily-jams`; `watch` is `null` until it's watched (add it with `POST /api/monitor/playlists` and the `url`). `url` is empty until the token is saved. `out` counts songs that left the playlist and wait, `kept` and `trashed` what became of the others. `trash_on` says whether the music trash is on, `navidrome_on` whether Navidrome plays can be read.
+
+### `PATCH /api/me/listenbrainz/discovery/{watch_id}`
+
+User, the watch's owner. Body `{"mode": "keep" | "unless_kept" | "unless_played", "weeks": 1-52}` (either): what happens to songs that leave the playlist, and after how many weeks. Songs already past the new limit are looked at right away. Answers the status above; `400` for another mode or number of weeks, `404` when it isn't the account's own weekly-playlist watch.
+
+---
+
+## Subsonic API
+
+Subsonic and OpenSubsonic apps play the library through `/rest/<method>` (and `/rest/<method>.view`), by GET or form POST, in XML, JSON (`f=json`) or JSONP. They sign in with an app password from the endpoint below, never the account password. What each method answers, the ids and the settings are in [Subsonic apps](features/subsonic.md#for-developers).
+
+### `GET /api/auth/subsonic`
+
+User. What a Subsonic app needs besides a password:
+
+```json
+{
+  "enabled": true,
+  "online_search": true,
+  "username": "maria",
+  "path": "/rest"
+}
+```
+
+`enabled` is the admin's **Subsonic API** switch; `online_search` their **Search YouTube Music too**.
+
+---
+
+### `POST /api/auth/subsonic`
+
+User. A new app password for your own account: `{ "name": "Symfonium" }` (the app it is for; optional).
+
+**Response:**
+
+```json
+{
+  "device": {
+    "id": "q7m2x9k4h3ta",
+    "name": "Symfonium",
+    "platform": "Subsonic",
+    "created_at": "2026-12-06T21:40:00+00:00",
+    "last_seen_at": "2026-12-06T21:40:00+00:00",
+    "last_ip": "192.168.1.31",
+    "user_id": 2,
+    "username": "maria"
+  },
+  "username": "maria",
+  "password": "Xk3pQ…"
+}
+```
+
+The password is shown once. The app is listed with the paired devices (`GET /api/auth/devices`, platform `Subsonic`) and unpaired with `DELETE /api/auth/devices/{id}`. `403` while the Subsonic API is turned off.
+
+---
+
 ## WebSocket
 
 ### `WS /api/ws`
@@ -4800,7 +5572,7 @@ Queuing a playlist batch or a CSV import registers every job, then broadcasts on
 Pausing or resuming the queue, and the moment a paused queue's last running download ends, broadcast its state (the [`GET /api/queue/state`](#get-apiqueuestate) object):
 
 ```json
-{ "type": "queue_state", "paused": true, "state": "paused", "active": 0 }
+{ "type": "queue_state", "paused": true, "focus": false, "state": "paused", "active": 0 }
 ```
 
 A job held by a paused queue after it was announced as `downloading` (a single download) is sent again with `status: "queued"`.
@@ -4845,6 +5617,107 @@ When a playlist is shared, unshared, followed, copied, detached, renamed or dele
 
 ```json
 { "type": "playlists_changed" }
+```
+
+When one device takes over what another one of the same account plays ([`POST /api/playback/transfer`](#post-apiplaybacktransfer)), that account's sockets get the player that should pause (`player`: the id it reports itself as) and the device that took over (`to`):
+
+```json
+{
+  "type": "playback_transferred",
+  "id": "8uz4d35zjpn2:3f6c…",
+  "player": "3f6c…",
+  "to": "Firefox on Linux"
+}
+```
+
+When a device sends a [remote-control command](#post-apiplaybackcommand), that account's sockets get it; the player named by `player` carries it out (`from` is the device that sent it). `position` comes with `seek` and `load`, `queue` with `load`, `level` (`0` to `1`) with `volume`:
+
+```json
+{
+  "type": "playback_command",
+  "id": "8uz4d35zjpn2:3f6c…",
+  "player": "3f6c…",
+  "action": "load",
+  "from": "Firefox on Linux",
+  "position": 42.0,
+  "queue": {
+    "items": [{ "title": "Roads", "file": "…", "track_id": "…" }],
+    "index": 0
+  }
+}
+```
+
+Every accepted [playback report](#post-apiactivityplayback) is passed on to the same account's sockets, so a device can show what its other players do without polling. `session` has the shape of an item of [`GET /api/playback/sessions`](#get-apiplaybacksessions) without `queue` and `current`; a player that stopped sends `stopped` instead:
+
+```json
+{
+  "type": "playback_state",
+  "session": {
+    "id": "8uz4d35zjpn2:3f6c…",
+    "player": "3f6c…",
+    "client": "Pixel 8",
+    "track": { "title": "Roads", "file": "…" },
+    "paused": false,
+    "position": 54.2,
+    "started_at": "2026-09-27T19:10:03+00:00",
+    "seconds_ago": 0
+  }
+}
+```
+
+```json
+{ "type": "playback_state", "id": "8uz4d35zjpn2:3f6c…", "stopped": true }
+```
+
+Synchronized playback ([`POST /api/playback/sync`](#post-apiplaybacksync)) uses the socket in both directions. Client frames are JSON text; one that is malformed, over 8 KB or of an unknown type is ignored and never closes the socket.
+
+`clock_ping` - to estimate the offset to the server clock. Answered on the same socket with `clock_pong`, which carries the four stamps of an NTP exchange: `t0` (yours, echoed), `t1` (the server clock when the ping arrived) and `t2` (the server clock just before it answered), all in milliseconds since the epoch; `server` (equal to `t1`) stays for the clients that read a single stamp. The server clock is monotonic (anchored once on the epoch), so it doesn't jump when the machine's clock is stepped. Take `t3`, your clock when the answer arrives, then `delay = (t3 - t0) - (t2 - t1)` and `offset = ((t1 - t0) + (t2 - t3)) / 2` (the server clock minus yours). Recommended use: a burst of 8 pings 100 ms apart when you enter a group and after each reconnection, then one ping every 2 seconds while you are a member; keep a sliding window of the last 30 samples, drop those whose `delay` is over 3 times the smallest, take the median offset of the quarter with the smallest `delay`, and estimate the drift (parts per million) by a linear regression of the offset over time to carry the offset between two samples. Read your own clock with a monotonic source (`performance.timeOrigin + performance.now()` in a browser):
+
+```json
+{ "type": "clock_ping", "t0": 1767225600123.4 }
+```
+
+```json
+{
+  "type": "clock_pong",
+  "t0": 1767225600123.4,
+  "t1": 1767225600190.2,
+  "t2": 1767225600190.5,
+  "server": 1767225600190.2
+}
+```
+
+`sync_state` - sent by the group's **leader** (only: a `sync_state` is relayed only when it comes from the leader's own socket, the one opened with `client_id` equal to the leader's player id (the `player` of its reports); one from another socket, for another group id, or when the account has no group, is ignored). The server cleans it (known fields, finite numbers, `track` as in a playback report) and passes it on to every socket of the account, the leader's too. `position` (seconds) is where the leader's song was at the server instant `at` (milliseconds), `latency` the leader's audio output latency in seconds, `index` its place in its queue. When `out` is `true`, `at` is the instant (server clock) at which `position` leaves the leader's **speaker**, not the instant it was decoded: the leader sets it from the Web Audio output timestamp (`AudioContext.getOutputTimestamp()`), and followers then must not subtract `latency` again (`expected = position + (serverNow - at) / 1000 + latencySelf + userOffset`). Without `out` (absent, as before) `at` is the decode instant and the original formula, with the latency gap, applies. `file` or `track_id` is filled in when the library knows the other one:
+
+```json
+{
+  "type": "sync_state",
+  "group": "k3Xq9w",
+  "track": { "title": "Roads", "artist": "Portishead", "album": "Dummy", "duration": 305, "file": "…", "track_id": "…" },
+  "index": 0,
+  "position": 54.2,
+  "at": 1767225600190.2,
+  "playing": true,
+  "latency": 0.04
+}
+```
+
+`presence` - sent by every socket that wants to take part in the **automatic group**: on opening, whenever its switch changes and every 30 seconds. The server keeps, per account, the sockets that announced themselves in the last 90 seconds (a closed socket is dropped at once), with their `auto_sync` and paired device. `auto_sync` (default `true`) is the device's _Sync automatically_ switch; `browser` (optional) is an id the tabs of one browser share, for a browser that has no paired device. `volume` (optional, `0` to `1`) is the device's own volume: send it with every announcement and again as soon as it changes, so the devices that play nothing, or sound nowhere, show their level too. A present device is a group member under the id `<device id>:<client_id>` (the same form as a session id) and may play nothing. Of the sockets of one device only one is a candidate: the one that plays, else the one that connected last:
+
+```json
+{ "type": "presence", "auto_sync": true, "browser": "k3x9a1b2c3", "name": "Living room PC", "volume": 0.85 }
+```
+
+When a device plays (a `playing` [report](#post-apiactivityplayback)) while another device of the account is present with `auto_sync` on, the server makes a group with the playing device as leader and every present `auto_sync` device as a member, and only the one that played sounds (`output`). With a group already there, the playing device that isn't a member joins it and leads, and devices that become present (or have switched `auto_sync` on) are added silently. A device that announces `auto_sync: false` leaves the group and isn't added again. The account's sockets are told who is present with `{ "type": "presence", "devices": [{ "id": "…", "player": "…", "auto_sync": true, "label": "Living room PC", "volume": 0.85 }] }` whenever that set (or a device's volume) changes. `volume` is missing for a device that never said. `label` is the name the account's playback sessions give that device: the paired device's name; for a browser the `name` it sent (optional text, one line, 40 characters at most: the _Name of this device_ field of the Devices panel, which a new `presence` can change or empty); else the host name the network gives the client's address (reverse DNS, first label only, e.g. `GROSPC`; looked up once an hour per address and never while a frame is handled); else `Firefox on Linux` from the User-Agent (`Web` for an unknown client). It may be empty.
+
+`playback_sync` - the account's group changed (`group` is `null` when there is none). Whenever the leader changes (the leader stopped, left or dropped off, a member was granted [`/lead`](#post-apiplaybacksynclead), or the output moved to another device) it carries `handover`: `from` the previous leader's session id, `reason` why (`gone` the leader stopped or dropped off, `leave` it left, `take`, `claim` or `output` the user chose it: no "took over" notice is due for these three), `queue` the leader's queue as last known (`{ items, index }` or `null`) and `state` its last `sync_state` (or `null`), so the new leader can carry on from there:
+
+```json
+{
+  "type": "playback_sync",
+  "group": { "id": "k3Xq9w", "leader": { "id": "…", "player": "…", "output": true }, "members": [{ "id": "…", "player": "…", "output": true }] },
+  "handover": { "from": "…", "reason": "gone", "queue": { "items": [], "index": 0 }, "state": null }
+}
 ```
 
 When an app is paired, the web page showing the code learns it at once:

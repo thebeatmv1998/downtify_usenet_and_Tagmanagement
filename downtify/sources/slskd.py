@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -9,6 +10,8 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import quote
@@ -17,12 +20,16 @@ import httpx
 from loguru import logger
 
 from downtify.download_control import DownloadCancelled
+from downtify.downloads.queue import queue_pause
 from downtify.library.metadata import read_audio_metadata
+from downtify.maintenance import slots as maintenance_slots
 from downtify.tagging.track_tag_match import (
+    MIX_VARIANT_PHRASES,
     MIX_VARIANT_REMOTE_SKIP_KEYWORDS,
     duration_tolerances_from_settings,
     media_duration_matches_mix_variant,
     media_duration_matches_song,
+    other_version_word,
     remote_text_unacceptable,
     snapshot_spotify_metadata,
     song_duration_seconds,
@@ -44,6 +51,9 @@ def _check_cancel(cancelled: Optional[Callable[[], bool]]) -> None:
 
 _SLSKD_SEM: Optional[threading.Semaphore] = None
 _SLSKD_SEM_LIMIT = 0
+#: Held to look at and replace the semaphores here, never while waiting
+#: for one.
+_SEM_LOCK = threading.Lock()
 
 
 def _slskd_parallel_limit(settings: dict[str, Any]) -> int:
@@ -60,16 +70,79 @@ def reset_slskd_parallelism(settings: dict[str, Any]) -> None:
     """Apply a new parallel limit after settings change (call on save)."""
     global _SLSKD_SEM, _SLSKD_SEM_LIMIT
     limit = _slskd_parallel_limit(settings)
-    _SLSKD_SEM = threading.Semaphore(limit)
-    _SLSKD_SEM_LIMIT = limit
+    with _SEM_LOCK:
+        _SLSKD_SEM = threading.Semaphore(limit)
+        _SLSKD_SEM_LIMIT = limit
 
 
-def _slskd_semaphore(settings: dict[str, Any]) -> threading.Semaphore:
-    """Match Downtify parallel download setting; do not serialize all slskd work."""
+_MAINTENANCE_SEM: Optional[threading.Semaphore] = None
+_MAINTENANCE_SEM_LIMIT = 0
+
+
+#: A maintenance download waiting for a slot looks this often whether it
+#: was stopped, and which slots are the right ones by now.
+_SLOT_CHECK_SECONDS = 0.5
+
+
+def _maintenance_limit(settings: dict[str, Any]) -> int:
+    """How many maintenance downloads slskd takes at once: the slots kept
+    for them, those and the normal ones while Focus is on, 0 when they
+    share the normal ones. Never more than slskd's own ceiling of 8 for
+    each kind, so in Focus it can be less than ``slots.total``. The YouTube
+    upgrade works on this many songs at once."""
+
+    own = maintenance_slots.dedicated(settings)
+    if not queue_pause.focused:
+        return own
+    return own + _slskd_parallel_limit(settings)
+
+
+def _slskd_semaphore(
+    settings: dict[str, Any], *, maintenance: bool = False
+) -> threading.Semaphore:
+    """Match Downtify parallel download setting; do not serialize all slskd work.
+
+    *maintenance*: a maintenance search or download (Low-bitrate report,
+    Upgrade YouTube downloads). With "Slots for maintenance" or Focus on
+    it waits only for those slots, never for the ones normal downloads
+    hold.
+    """
+    global _MAINTENANCE_SEM, _MAINTENANCE_SEM_LIMIT
+    global _SLSKD_SEM, _SLSKD_SEM_LIMIT
+    own = _maintenance_limit(settings) if maintenance else 0
     limit = _slskd_parallel_limit(settings)
-    if _SLSKD_SEM is None or _SLSKD_SEM_LIMIT != limit:
-        reset_slskd_parallelism(settings)
-    return _SLSKD_SEM
+    with _SEM_LOCK:
+        if own:
+            if _MAINTENANCE_SEM is None or _MAINTENANCE_SEM_LIMIT != own:
+                _MAINTENANCE_SEM = threading.Semaphore(own)
+                _MAINTENANCE_SEM_LIMIT = own
+            return _MAINTENANCE_SEM
+        if _SLSKD_SEM is None or _SLSKD_SEM_LIMIT != limit:
+            _SLSKD_SEM = threading.Semaphore(limit)
+            _SLSKD_SEM_LIMIT = limit
+        return _SLSKD_SEM
+
+
+@contextmanager
+def maintenance_slot(
+    settings: dict[str, Any],
+    cancel_check: Optional[Callable[[], None]] = None,
+) -> Iterator[None]:
+    """Hold one of slskd's slots for a maintenance search or download.
+    *cancel_check* raising ends the wait for it; without one it keeps its
+    place in line (each look goes to the back of it)."""
+
+    wait = None if cancel_check is None else _SLOT_CHECK_SECONDS
+    while True:
+        sem = _slskd_semaphore(settings, maintenance=True)
+        if sem.acquire(timeout=wait):
+            break
+        if cancel_check is not None:
+            cancel_check()
+    try:
+        yield
+    finally:
+        sem.release()
 
 
 _DEFAULT_DOWNLOAD_TIMEOUT_SECONDS = 600
@@ -391,6 +464,9 @@ class SlskdClient:
             settings.get('search_poll_seconds') or 15
         )
         self.download_attempts = int(settings.get('download_attempts') or 5)
+        #: Set by :meth:`wait_search_complete`: the last search finished
+        #: with no free files (rather than timing out).
+        self.last_search_empty = False
         self.session = httpx.Client(follow_redirects=True)
         if self.api_key:
             self.session.headers.update({'X-API-Key': self.api_key})
@@ -483,6 +559,11 @@ class SlskdClient:
         deadline: Optional[float] = None,
         cancel_check: Optional[Callable[[], None]] = None,
     ) -> bool:
+        """Whether the search finished with free files. False also on a
+        timeout or error; :attr:`last_search_empty` then tells the two
+        apart (True: slskd finished and nobody had a free copy)."""
+
+        self.last_search_empty = False
         max_attempts = max(1, self.search_retries)
         for attempt in range(max_attempts):
             if cancel_check:
@@ -517,6 +598,7 @@ class SlskdClient:
                     file_count,
                     locked,
                 )
+                self.last_search_empty = True
                 return False
             if attempt + 1 < self.search_retries:
                 time.sleep(max(1, self.search_poll_seconds))
@@ -1098,6 +1180,14 @@ def _contains_keyword(
     skip = (
         MIX_VARIANT_REMOTE_SKIP_KEYWORDS if allow_mix_variants else frozenset()
     )
+    # Another version by name ("(Josh Harris Mix)", "(Radio Edit)"): the
+    # last-resort pass still lets its own mix labels through.
+    if other_version_word(
+        song,
+        filename,
+        also_same=MIX_VARIANT_PHRASES if allow_mix_variants else (),
+    ):
+        return True
     return any(
         remote_text_unacceptable(
             title,
@@ -1314,7 +1404,9 @@ def _score_slskd_candidate(  # noqa: PLR0914
     if title and _title_in_basename(filename, title):
         score += 2
         reasons.append('title')
-        if artist and base_alnum.find(artist) < base_alnum.find(title):
+        artist_pos = base_alnum.find(artist) if artist else -1
+        title_pos = base_alnum.find(title)
+        if 0 <= artist_pos < title_pos:
             score += 2
             reasons.append('artist_before_title')
     elif (
@@ -1739,6 +1831,36 @@ def _disk_complete(path: Path, expected_size: int) -> bool:
     return size > 50_000
 
 
+def _renamed_pattern(basename: str) -> re.Pattern[str]:
+    """The name slskd gives a download when *basename* already exists in
+    its folder: ``<stem>_<digits><ext>``."""
+
+    path = Path(basename)
+    return re.compile(re.escape(path.stem) + r'_\d+' + re.escape(path.suffix))
+
+
+def _newest(
+    paths: list[Path],
+    min_size: int,
+    skip: Optional[Callable[[Path], bool]],
+) -> Optional[Path]:
+    best: Optional[Path] = None
+    best_mtime = 0.0
+    for candidate in paths:
+        try:
+            if not candidate.is_file():
+                continue
+            stat = candidate.stat()
+        except OSError:
+            continue
+        if stat.st_size < min_size or (skip and skip(candidate)):
+            continue
+        if stat.st_mtime >= best_mtime:
+            best = candidate
+            best_mtime = stat.st_mtime
+    return best
+
+
 def _find_on_disk(
     roots: list[Path],
     soulseek_filename: str,
@@ -1746,7 +1868,14 @@ def _find_on_disk(
     username: str = '',
     min_size: int = 1,
     deep_scan: bool = True,
+    skip: Optional[Callable[[Path], bool]] = None,
 ) -> Optional[Path]:
+    """*skip*: a file it says yes to is never a match (it is not the
+    transfer, e.g. a library file; the caller keeps waiting). With
+    *skip*, slskd's own renamed copy (``<stem>_<digits><ext>``, saved
+    so when a file of that name was already there) is looked for too,
+    newest first: the exact name is then usually the skipped old file."""
+
     basename, parent = _parse_soulseek_path(soulseek_filename)
     if not basename:
         return None
@@ -1763,11 +1892,47 @@ def _find_on_disk(
             continue
         for rel in relative_candidates:
             candidate = root / rel
-            if candidate.is_file() and candidate.stat().st_size >= min_size:
+            if (
+                candidate.is_file()
+                and candidate.stat().st_size >= min_size
+                and not (skip and skip(candidate))
+            ):
                 return candidate
+
+    renamed = _renamed_pattern(basename) if skip is not None else None
+    if renamed is not None:
+        beside: list[Path] = []
+        for root in roots:
+            for rel in relative_candidates:
+                folder = (root / rel).parent
+                try:
+                    beside.extend(
+                        p
+                        for p in folder.iterdir()
+                        if renamed.fullmatch(p.name)
+                    )
+                except OSError:
+                    continue
+        found = _newest(beside, min_size, skip)
+        if found is not None:
+            return found
 
     if not deep_scan:
         return None
+    if renamed is not None:
+        anywhere: list[Path] = []
+        for root in roots:
+            if not root.exists():
+                continue
+            try:
+                anywhere.extend(
+                    p
+                    for p in root.rglob(f'*{Path(basename).suffix}')
+                    if p.name == basename or renamed.fullmatch(p.name)
+                )
+            except OSError:
+                continue
+        return _newest(anywhere, min_size, skip)
     best: Optional[Path] = None
     best_mtime = 0.0
     for root in roots:
@@ -1787,6 +1952,8 @@ def _find_on_disk(
                 continue
             if size < min_size:
                 continue
+            if skip and skip(candidate):
+                continue
             if mtime >= best_mtime:
                 best = candidate
                 best_mtime = mtime
@@ -1802,6 +1969,7 @@ def _find_on_disk_for_song(
     expected_size: int = 0,
     extensions: Optional[frozenset[str]] = None,
     deep_scan: bool = True,
+    skip: Optional[Callable[[Path], bool]] = None,
 ) -> Optional[Path]:
     min_size = max(1, int(expected_size * 0.95) if expected_size else 1)
     found = _find_on_disk(
@@ -1810,13 +1978,21 @@ def _find_on_disk_for_song(
         username=username,
         min_size=min_size,
         deep_scan=deep_scan,
+        skip=skip,
     )
     if found is not None:
         return found
     if not deep_scan:
         return None
 
-    title = _normalize_token(str(song.get('name') or ''))
+    def words(text: str) -> str:
+        # With *skip* (an upgrade), "Artist_-_Title.mp3" names the title
+        # too: underscores read as spaces.
+        if skip is not None:
+            text = text.replace('_', ' ')
+        return _normalize_token(text)
+
+    title = words(str(song.get('name') or ''))
     if len(title) < 3:
         return None
     # The scan looks for the requested transfer saved under another name,
@@ -1847,7 +2023,7 @@ def _find_on_disk_for_song(
             for candidate in matches:
                 if not candidate.is_file():
                     continue
-                if title not in _normalize_token(candidate.name):
+                if title not in words(candidate.name):
                     continue
                 try:
                     size = candidate.stat().st_size
@@ -1855,6 +2031,8 @@ def _find_on_disk_for_song(
                 except OSError:
                     continue
                 if size < min_size or (max_size and size > max_size):
+                    continue
+                if skip and skip(candidate):
                     continue
                 if mtime >= best_mtime:
                     best = candidate
@@ -1869,6 +2047,7 @@ def _resolve_downloaded_file(
     *,
     username: str,
     expected_size: int = 0,
+    skip: Optional[Callable[[Path], bool]] = None,
 ) -> Optional[Path]:
     return _find_on_disk_for_song(
         roots,
@@ -1876,6 +2055,7 @@ def _resolve_downloaded_file(
         soulseek_filename,
         username=username,
         expected_size=expected_size,
+        skip=skip,
     )
 
 
@@ -1898,8 +2078,10 @@ def _wait_for_slskd_file(
     deadline: Optional[float] = None,
     cancelled: Optional[Callable[[], bool]] = None,
     cancel_check: Optional[Callable[[], None]] = None,
+    skip: Optional[Callable[[Path], bool]] = None,
 ) -> Optional[Path]:
-    """Wait for slskd to finish, then return the file path on disk (if found)."""
+    """Wait for slskd to finish, then return the file path on disk (if found).
+    A file *skip* says yes to is never taken for the transfer."""
     poll = _PollSchedule(settings)
     queued_timeout = _int_setting(
         settings,
@@ -1935,6 +2117,7 @@ def _wait_for_slskd_file(
             username=username,
             expected_size=expected_size,
             deep_scan=poll.should_scan(attempt, transfer),
+            skip=skip,
         )
         on_disk_bytes = 0
         if found is not None:
@@ -2001,7 +2184,9 @@ def _wait_for_slskd_file(
             last_progress,
             queued_timeout,
             deadline,
-            stop if cancelled is not None or cancel_check is not None else None,
+            stop
+            if cancelled is not None or cancel_check is not None
+            else None,
         )
 
     return _find_on_disk_for_song(
@@ -2010,6 +2195,7 @@ def _wait_for_slskd_file(
         filename,
         username=username,
         expected_size=expected_size,
+        skip=skip,
     )
 
 
@@ -2083,6 +2269,31 @@ def _give_up_on(client: SlskdClient, username: str, filename: str) -> None:
     )
 
 
+#: A download that can be cancelled looks this often, while it waits for
+#: a slot, whether it was.
+_SLOT_CHECK_SECONDS = 0.5
+
+
+@contextlib.contextmanager
+def _download_slot(
+    settings: dict[str, Any], cancel_check: Optional[Callable[[], None]]
+) -> Iterator[None]:
+    """Hold one of slskd's parallel slots. *cancel_check* raising ends the
+    wait for it."""
+
+    wait = None if cancel_check is None else _SLOT_CHECK_SECONDS
+    while True:
+        slots = _slskd_semaphore(settings)
+        if slots.acquire(timeout=wait):
+            break
+        if cancel_check is not None:
+            cancel_check()
+    try:
+        yield
+    finally:
+        slots.release()
+
+
 def download_from_slskd(  # noqa: PLR0914  # search, rank, enqueue, poll, finalize
     song: dict[str, Any],
     settings: dict[str, Any],
@@ -2154,13 +2365,14 @@ def download_from_slskd(  # noqa: PLR0914  # search, rank, enqueue, poll, finali
                     'slskd progress callback error'
                 )
 
-    deadline = _slskd_deadline(settings)
     report(2.0, 'searching')
 
     search_id = ''
 
     # Hold the parallel slot for search, enqueue, and transfer.
-    with _slskd_semaphore(settings):
+    with _download_slot(settings, cancel_check):
+        # From here: waiting for the slot is not the download's own time.
+        deadline = _slskd_deadline(settings)
         used_query = ''
         candidates: list[dict[str, Any]] = []
         files: list[dict[str, Any]] = []

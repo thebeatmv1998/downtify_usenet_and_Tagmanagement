@@ -13,6 +13,7 @@ import pytest
 from starlette.requests import Request
 
 from downtify.auth.core import ADMIN, CLIENT, ROLE_ADMIN, Principal, classify
+from downtify.downloads import queue as queue_module
 from downtify.downloads.queue import (
     STATE_PAUSED,
     STATE_PAUSING,
@@ -23,11 +24,13 @@ from downtify.downloads.queue import (
     queue_pause,
 )
 from downtify.monitor import core as monitor
+from downtify.services import batches, playlist_sync
 from downtify.services import downloads as download_service
-from downtify.services import playlist_sync
 from downtify.services import settings as app_settings
 from downtify.services import state as app_state
 from downtify.web.routes import downloads as downloads_routes
+from downtify.web.routes import library_tools as library_tools_routes
+from downtify.web.routes import low_bitrate as low_bitrate_routes
 from downtify.web.routes import queue as queue_routes
 
 
@@ -63,9 +66,11 @@ def queue(monkeypatch, tmp_path):
     )
     app_state.state.download_jobs.clear()
     queue_pause.resume()
+    queue_pause.focus_off()
     yield downloader, connections, store
     downloader.release.set()
     queue_pause.resume()
+    queue_pause.focus_off()
     app_state.state.download_jobs.clear()
 
 
@@ -141,6 +146,7 @@ def test_state_drains_from_pausing_to_paused():
     drained.assert_awaited_once()
     assert pause.status() == {
         'paused': True,
+        'focus': False,
         'state': STATE_PAUSED,
         'active': 0,
     }
@@ -158,6 +164,98 @@ def test_running_queue_never_announces_a_drain():
     asyncio.run(scenario())
 
     drained.assert_not_awaited()
+
+
+def test_resume_spaces_starts_and_defers_background_work(monkeypatch):
+    pause = QueuePause()
+    now = 100.0
+    waits = []
+
+    async def advance(seconds):
+        nonlocal now
+        waits.append(seconds)
+        now += seconds
+
+    monkeypatch.setattr(queue_module, 'monotonic', lambda: now)
+    monkeypatch.setattr(asyncio, 'sleep', advance)
+
+    async def scenario():
+        pause.pause()
+        pause.resume(slots=3)
+        await pause.wait_for_start()
+        assert not waits
+        pause.resume(slots=3)  # A duplicate request cannot bypass the ramp.
+        await pause.wait_for_start()
+        await pause.wait_for_start()
+        assert waits == [1, 1]
+        await pause.wait(after_resume=monitor._WATCH_RESUME_DELAY)
+        assert now == 108
+        await pause.wait_for_start()
+        await pause.wait_for_start()
+        assert now == 108
+        await pause.wait(after_resume=monitor._RECONCILE_RESUME_DELAY)
+        assert now == 115
+        pause.pause()
+        pause.resume(slots=30)
+        for _ in range(30):
+            await pause.wait_for_start()
+        assert now == 144
+
+    asyncio.run(scenario())
+
+
+def test_ramp_queues_a_single_timer_and_starts_in_order(monkeypatch):
+    pause = QueuePause()
+    now = 100.0
+    timers = []
+    started = []
+    yield_once = asyncio.sleep
+
+    async def sleep(seconds):
+        nonlocal now
+        timers.append(seconds)
+        await yield_once(0)
+        now += seconds
+
+    async def start(index):
+        await pause.wait_for_start()
+        started.append(index)
+
+    async def scenario():
+        pause.pause()
+        pause.resume(slots=5)
+        await asyncio.gather(*(start(i) for i in range(5)))
+
+    monkeypatch.setattr(queue_module, 'monotonic', lambda: now)
+    monkeypatch.setattr(asyncio, 'sleep', sleep)
+    asyncio.run(scenario())
+    assert started == list(range(5))
+    assert timers == [1] * 4
+
+
+def test_pause_again_during_stagger_rechecks_job(queue, monkeypatch):
+    sleeping = asyncio.Event()
+
+    async def pause_again(_seconds):
+        queue_pause.pause()
+        sleeping.set()
+
+    async def scenario():
+        song = _song('waiting')
+        sid = download_service.register_job(song)
+        job = app_state.state.download_jobs[sid]
+        queue_pause.pause()
+        queue_pause.resume(slots=3)
+        await queue_pause.wait_for_start()
+        monkeypatch.setattr(asyncio, 'sleep', pause_again)
+        task = asyncio.create_task(download_service.queue_turn(sid, job, song))
+        await asyncio.wait_for(sleeping.wait(), 1)
+        assert not task.done()
+        queue_routes.remove_queue_item(_admin_request(), song_id=sid)
+        queue_pause.resume(slots=3)
+        assert not await asyncio.wait_for(task, 1)
+
+    asyncio.run(scenario())
 
 
 # ── the saved queue ─────────────────────────────────────────────────────
@@ -256,6 +354,102 @@ def test_running_download_finishes_then_queue_reads_paused(queue):
     assert _states(connections) == [STATE_PAUSING, STATE_PAUSED]
 
 
+def test_focus_holds_a_queued_download(queue):
+    downloader, _connections, _store = queue
+
+    async def scenario() -> None:
+        queue_pause.focus_on()
+        song_id = download_service.register_job(_song('s1'))
+        task = asyncio.create_task(
+            download_service.run_download(_song('s1'), song_id)
+        )
+        await asyncio.sleep(0.05)
+        assert downloader.started == []
+        assert app_state.state.download_jobs[song_id]['status'] == 'queued'
+        downloader.release.set()
+        queue_pause.focus_off()
+        await asyncio.wait_for(task, 5)
+
+    asyncio.run(scenario())
+
+    assert downloader.started == ['s1']
+
+
+def test_queue_turn_of_a_maintenance_download(queue):
+    """Focus lets it through as it is; an ordinary pause holds it."""
+
+    async def scenario() -> None:
+        song_id = download_service.register_job(_song('s1'))
+        job = app_state.state.download_jobs[song_id]
+        job['status'] = 'downloading'
+        queue_pause.focus_on()
+        assert await asyncio.wait_for(
+            download_service.queue_turn(
+                song_id, job, _song('s1'), maintenance=True
+            ),
+            1,
+        )
+        assert job['status'] == 'downloading'
+        queue_pause.pause()
+        held = asyncio.create_task(
+            download_service.queue_turn(
+                song_id, job, _song('s1'), maintenance=True
+            )
+        )
+        await asyncio.sleep(0.05)
+        assert not held.done()
+        assert job['status'] == 'queued'
+        queue_pause.resume()
+        assert await asyncio.wait_for(held, 1)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    'kind', ['low_bitrate', 'audio_replace'], ids=lambda kind: kind
+)
+def test_maintenance_downloads_run_in_focus(queue, monkeypatch, kind):
+    """A Low-bitrate Replace and Replace audio go on in Focus, and are
+    counted apart from the normal downloads."""
+
+    seen: list[dict[str, Any]] = []
+
+    def fetch(*_args, **_kwargs):
+        seen.append(queue_pause.status())
+        queue_pause.pause()
+        seen.append(queue_pause.status())
+        queue_pause.resume()
+        raise RuntimeError('seen enough')
+
+    async def scenario() -> None:
+        queue_pause.focus_on()
+        song_id = download_service.register_job(_song('s1'))
+        if kind == 'low_bitrate':
+            monkeypatch.setattr(app_state, 'library_context', lambda: None)
+            monkeypatch.setattr(
+                low_bitrate_routes, 'resolve_library_file', fetch
+            )
+            monkeypatch.setitem(low_bitrate_routes._replacements, 'a.mp3', {})
+            run = low_bitrate_routes._run(
+                song_id, _song('s1'), 'a.mp3', {}, {}, 0
+            )
+        else:
+            monkeypatch.setattr(
+                library_tools_routes.audio_replace, 'replace_audio', fetch
+            )
+            run = library_tools_routes._run_replacement(
+                song_id, _song('s1'), 'a.mp3', Path('a.mp3'), 'video'
+            )
+        await asyncio.wait_for(run, 5)
+
+    asyncio.run(scenario())
+
+    assert [(s['state'], s['active']) for s in seen] == [
+        (STATE_PAUSED, 0),
+        (STATE_PAUSING, 1),
+    ]
+
+
 def test_job_removed_while_paused_never_starts(queue):
     downloader, _connections, store = queue
 
@@ -275,6 +469,22 @@ def test_job_removed_while_paused_never_starts(queue):
 
     assert asyncio.run(scenario()) is None
     assert downloader.started == []
+
+
+def test_clearing_completed_during_delay_forgets_saved_row(queue, monkeypatch):
+    downloader, _, store = queue
+    downloader.release.set()
+
+    async def clear_during_delay(_seconds):
+        assert queue_routes.clear_completed_queue(_admin_request()) == {
+            'removed': 1
+        }
+
+    song = _song('finished')
+    sid = download_service.register_job(song)
+    monkeypatch.setattr(asyncio, 'sleep', clear_during_delay)
+    asyncio.run(download_service.run_download(song, sid, delay_seconds=1))
+    assert not store.rows()
 
 
 def test_shutdown_keeps_the_saved_job(queue):
@@ -309,6 +519,86 @@ def test_clearing_the_queue_forgets_saved_jobs(queue):
 
 
 # ── after a restart ─────────────────────────────────────────────────────
+
+
+def test_restored_playlists_share_workers_and_refresh_once(queue, monkeypatch):
+    _, _, store = queue
+    store.set_paused(True)
+    store.add([
+        PendingDownload(str(i), _song(str(i)), {'playlist_name': str(i % 20)})
+        for i in range(100)
+    ])
+    seen = []
+    release = asyncio.Event()
+    refresh = AsyncMock()
+
+    async def run(_song, sid, **_options):
+        seen.append(sid)
+        await release.wait()
+        if int(sid) % 20 == 1:
+            raise RuntimeError('unavailable')
+        return sid
+
+    monkeypatch.setattr(download_service, 'run_download', run)
+    monkeypatch.setattr(
+        playlist_sync, 'schedule_playlist_refresh_after_download', refresh
+    )
+    monkeypatch.setitem(app_state.state.settings, 'max_parallel_downloads', 2)
+
+    async def scenario():
+        before = asyncio.all_tasks()
+        assert await download_service.restore_download_queue() == 100
+        await asyncio.sleep(0)
+        assert not seen
+        assert len(asyncio.all_tasks() - before) <= 3
+        queue_pause.resume()
+        await _until(lambda: len(seen) >= 2)
+        assert seen == ['0', '1']
+        assert len(asyncio.all_tasks() - before) <= 3
+        queue_routes.remove_queue_item(_admin_request(), song_id='70')
+        download_service.register_job(_song('70'))
+        release.set()
+        await asyncio.wait_for(
+            asyncio.gather(*(asyncio.all_tasks() - before)), 5
+        )
+        assert seen == [str(i) for i in range(100) if i != 70]
+        assert refresh.await_count == 19
+        assert {
+            next(iter(call.args[0])) for call in refresh.await_args_list
+        } == {str(i) for i in range(20) if i != 1}
+
+    asyncio.run(scenario())
+
+
+def test_large_batch_saves_all_but_only_starts_available_workers(
+    queue, monkeypatch
+):
+    downloader, _, store = queue
+    songs = [_song(str(i)) for i in range(40)]
+    ids = [download_service.register_job(song) for song in songs]
+    monkeypatch.setitem(app_state.state.settings, 'max_parallel_downloads', 2)
+    monkeypatch.setattr(
+        app_state.state, 'download_semaphore', asyncio.Semaphore(2)
+    )
+
+    async def scenario():
+        queue_pause.pause()
+        before = asyncio.all_tasks()
+        batch = asyncio.create_task(
+            batches.process_batch(songs, ids, '', False)
+        )
+        await _until(lambda: len(store.rows()) == len(ids))
+        assert not downloader.started
+        queue_pause.resume()
+        await _until(lambda: len(downloader.started) == 2)
+        assert len(asyncio.all_tasks() - before) <= 3
+        queue_routes.remove_queue_item(_admin_request(), song_id='30')
+        downloader.release.set()
+        await asyncio.wait_for(batch, 5)
+        assert sorted(downloader.started) == sorted(set(ids) - {'30'})
+        assert not store.rows()
+
+    asyncio.run(scenario())
 
 
 def test_restart_restores_the_paused_queue(queue, monkeypatch):

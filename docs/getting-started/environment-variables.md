@@ -18,7 +18,7 @@ All environment variables are optional. Downtify works out of the box without an
 
 ## Database
 
-By default Downtify keeps its data in SQLite files under `DATABASE_DIR`. Set `DATABASE_URL` to use PostgreSQL instead; the [Database](../database.md) page covers setup, migrations and what is stored where.
+By default Downtify keeps its data in SQLite files under `DATABASE_DIR`. Set `DATABASE_URL` to use PostgreSQL instead, or give the connection in parts (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`), each of which, like `DATABASE_URL`, can also be read from a file with its `_FILE` variant for Docker or Podman secrets; the [Database](../database.md) page covers setup, these variables, migrations and what is stored where.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -29,7 +29,7 @@ By default Downtify keeps its data in SQLite files under `DATABASE_DIR`. Set `DA
 | `DB_SEARCH_PATH` | _(unset)_ | PostgreSQL schema to use, for a database shared with other applications. A plain identifier only: letters, digits and underscores, not starting with a digit. Unset: the server's default (`public`). |
 | `DATABASE_DIR` | `/data` | Directory for settings, caches and the SQLite files. It is still used with PostgreSQL, for everything that isn't a database table. |
 | `YTDLP_DIR` | `DATABASE_DIR/ytdlp` | Where yt-dlp downloads, converts and tags songs from YouTube and SoundCloud, outside the music folder. `in-progress/` holds unfinished downloads (removed when one fails, and at start-up); a finished song moves through `completed/` into the library. Navidrome never sees a half-done file. Keep it on the same disk as `DOWNLOAD_DIR` and the move is instant; on another disk the song is copied, then renamed into place. |
-| `POSTGRES_PASSWORD` | `downtify` | Docker Compose only (read by the repository's `docker-compose.yml`, not by the server): the password of the `downtify` user in the bundled `postgres` service, which `DATABASE_URL` uses too. Put it in a `.env` file next to the Compose file before the first start. PostgreSQL applies it only when it creates its data volume, so changing it later doesn't change an existing database's password. |
+| `POSTGRES_PASSWORD` | `downtify` | In the repository's `docker-compose.yml`: the password of the `downtify` user in the bundled `postgres` service, which `DATABASE_URL` uses too. Put it in a `.env` file next to the Compose file before the first start. PostgreSQL applies it only when it creates its data volume, so changing it later doesn't change an existing database's password. The server itself only reads it when `POSTGRES_HOST` is set too. |
 
 ```yaml
 environment:
@@ -104,7 +104,7 @@ YouTube periodically challenges automated downloaders. These variables give you 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DOWNTIFY_FORCE_IPV4` | _(unset)_ | Set to `1` to force yt-dlp to use IPv4 only. Useful when your host has a broken or rate-limited IPv6 address. |
-| `DOWNTIFY_YT_PLAYER_CLIENTS` | `ios,android,web_embedded,mweb,web,tv` | Comma-separated list of yt-dlp player clients to try, in order. Downtify's default list already favours clients that work without a JavaScript runtime. Override this only if you know a specific client is being blocked. |
+| `DOWNTIFY_YT_PLAYER_CLIENTS` | `tv_samsung,visionos,ios,android,web_embedded,mweb,web,tv` | Comma-separated list of yt-dlp player clients to try, in order. Downtify's default list already favours clients that work without a JavaScript runtime. Override this only if you know a specific client is being blocked. |
 | `DOWNTIFY_YT_PO_TOKEN` | _(unset)_ | Comma-separated Proof-of-Origin tokens for yt-dlp, each in the form `<client>.<context>+<token>` (e.g. `mweb.gvs+ABC123`). Required only if YouTube starts demanding PO Tokens for the clients you're using. |
 | `DOWNTIFY_COOKIES_FILE` | _(unset)_ | Path to a Netscape-format `cookies.txt` **inside the container**. Lets yt-dlp authenticate as a real browser session — needed for explicit/age-restricted tracks and whenever YouTube enforces a login wall. Takes precedence over a file uploaded in the web UI, and makes that UI section read-only. See [YouTube Cookies](../features/youtube-cookies.md). |
 | `DOWNTIFY_COOKIES_REFRESH_MINUTES` | `15` | How often the cookie keep-alive rotates and saves the YouTube session cookies, in minutes (`5`–`1440`). `0` turns it off. It refreshes the uploaded file or the `DOWNTIFY_COOKIES_FILE` one (when that file is writable). See [Keeping them working](../features/youtube-cookies.md#keeping-them-working). |

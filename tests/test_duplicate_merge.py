@@ -38,6 +38,7 @@ from downtify.playlists.catalog import PlaylistCatalog
 from downtify.playlists.likes import LikedTracks
 from downtify.services import state as app_state
 from downtify.upgrade.deemix_store import AudioReplacementStore
+from downtify.upgrade.youtube_store import YoutubeUpgradeStore
 from downtify.web.routes import doctor as doctor_routes
 from downtify.web.routes import playlists as playlists_routes
 
@@ -288,6 +289,36 @@ def test_a_hidden_extra_copy_does_not_hide_the_kept_one(lib):
     assert not lib.visibility.rules()
 
 
+def test_a_merged_extras_youtube_upgrade_outcome_moves_to_the_keeper(lib):
+    _file(lib, OURS, b'youtube copy')
+    _file(lib, YOURS, b'real one')
+    store = YoutubeUpgradeStore(lib.root.parent / 'yt.db')
+    store.upsert_found([{'file': OURS, 'source': 'youtube'}])
+    store.finish(OURS, 'failed', 'no_results')
+    lib.merge.youtube_upgrade = store
+
+    _merge(lib, YOURS, [OURS])
+
+    assert store.get(OURS) is None
+    assert store.get(YOURS)['reason'] == 'no_results'
+
+
+def test_a_youtube_upgrade_store_error_never_fails_the_merge(lib):
+    _file(lib, OURS, b'youtube copy')
+    _file(lib, YOURS, b'real one')
+
+    class Broken:
+        @staticmethod
+        def rename(old, new):
+            raise RuntimeError('database is locked')
+
+    lib.merge.youtube_upgrade = Broken()
+
+    _merge(lib, YOURS, [OURS])
+
+    assert not (lib.root / OURS).exists()
+
+
 def test_plan_merge_refuses_before_changing_anything(lib):
     _file(lib, YOURS, b'real one')
     with pytest.raises(MergeError) as missing:
@@ -432,7 +463,7 @@ def test_the_apps_sync_list_sees_the_library_after_the_merge(monkeypatch):
         keep='a.mp3', extras=[('b.mp3', Path('b.mp3'))], playlists=set()
     )
 
-    async def remove_copies(_plan, _ctx, _user_id, _batch):
+    async def remove_copies(_plan, _ctx, _user_id, _batch, **_kwargs):
         return ['b.mp3'], []
 
     async def nothing(*_args, **_kwargs):
@@ -450,7 +481,7 @@ def test_the_apps_sync_list_sees_the_library_after_the_merge(monkeypatch):
         lambda: SimpleNamespace(forget_files=lambda files: None),
     )
     monkeypatch.setattr(doctor_routes, '_publish_library', published.append)
-    monkeypatch.setattr(doctor_routes, 'leftover_references', lambda *a: [])
+    monkeypatch.setattr(doctor_routes, 'leftovers_after', lambda *a: [])
     monkeypatch.setattr(doctor_routes, '_settle_review', lambda *a: None)
     monkeypatch.setattr(app_state.state, 'library_trash', None)
     monkeypatch.setattr(

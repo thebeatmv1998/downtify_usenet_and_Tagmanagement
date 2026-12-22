@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { restoreParams } from '/src/lib/backups'
 import { coverURL, fileURL, saveName } from '/src/lib/paths'
 import { seedSeenVersion } from '/src/lib/whatsNew'
+import { storedDeviceName } from '/src/lib/deviceName'
 
 const API = axios.create({
   baseURL: `${config.PROTOCOL}//${config.BACKEND}:${config.PORT}${config.BASEURL}`,
@@ -62,6 +63,7 @@ const versionReady = getVersion()
 // ── WebSocket: progress events, reconnecting with backoff ────────────
 const listeners = new Set()
 const errorListeners = new Set()
+const openListeners = new Set()
 let socket = null
 let retryDelay = 1000
 
@@ -75,6 +77,7 @@ function connect() {
   socket = new WebSocket(socketURL())
   socket.onopen = () => {
     retryDelay = 1000
+    for (const fn of openListeners) fn()
   }
   socket.onmessage = (event) => {
     let data
@@ -101,6 +104,23 @@ connect()
 function onMessage(fn) {
   listeners.add(fn)
   return () => listeners.delete(fn)
+}
+
+/** Run `fn` each time the socket (re)connects; returns an unsubscribe. */
+function onOpen(fn) {
+  openListeners.add(fn)
+  return () => openListeners.delete(fn)
+}
+
+/** Send a JSON message on the open socket; false when it isn't open. */
+function send(message) {
+  if (!socket || socket.readyState !== 1) return false
+  try {
+    socket.send(JSON.stringify(message))
+    return true
+  } catch {
+    return false
+  }
 }
 
 function ws_onmessage(fn) {
@@ -538,6 +558,11 @@ function setBackupSchedule(hours) {
   return API.put('/api/backups/schedule', { interval_hours: Number(hours) })
 }
 
+/** Export diagnostics: a text file for a bug report, secrets removed. */
+function diagnosticsExportURL() {
+  return '/api/diagnostics/export'
+}
+
 function backupDownloadURL(name) {
   return `/api/backups/${encodeURIComponent(name)}`
 }
@@ -598,6 +623,36 @@ function getTrackLoudness(file) {
     timeout: 1500,
     quiet: true,
   })
+}
+
+const radioSettingsPath = '/api/v1/radio/settings'
+const radioSettingsRequest = {
+  timeout: 6000,
+  headers: { 'X-Downtify-Radio': '1' },
+}
+
+function getRadioSettings() {
+  return API.get(radioSettingsPath, radioSettingsRequest)
+}
+
+function saveRadioSettings(change) {
+  return API.post(radioSettingsPath, change, radioSettingsRequest)
+}
+
+function checkRadioConnection() {
+  return API.post(radioSettingsPath + '/check', {}, radioSettingsRequest)
+}
+
+function getRadioStatus() {
+  return API.get('/api/v1/radio', radioSettingsRequest)
+}
+
+function prepareRadio() {
+  return API.post(
+    '/api/v1/radio/wake',
+    {},
+    { ...radioSettingsRequest, timeout: 26000 }
+  )
 }
 
 function getLoudnessStatus() {
@@ -811,6 +866,45 @@ function getMusicVideo(file) {
   return API.get('/api/music-video', { params: { file }, quiet: true })
 }
 
+/** Every saved music video whose song you can see (Library → Videos). */
+function getMusicVideos() {
+  return API.get('/api/music-videos')
+}
+
+/** YouTube Music's music videos for a search, each with the library song
+ * it belongs to (`library`, or null). */
+function searchMusicVideos(query) {
+  return API.get('/api/music-video/search', { params: { query } })
+}
+
+/** Where a music video's preview plays from (fetched once by the server). */
+function musicVideoPreviewURL(videoId, seconds = 0) {
+  const params = new URLSearchParams({ video_id: videoId })
+  if (Number(seconds) > 0) params.set('duration', String(seconds))
+  return `/api/music-video/preview?${params}`
+}
+
+/** The song a music video belongs to, as a row to download (it carries
+ * `music_video_id`, so the video follows the song); 404 when none. */
+function musicVideoSong(video) {
+  const params = new URLSearchParams({
+    title: video.song_title || video.title || '',
+    video_id: video.video_id || '',
+  })
+  for (const artist of video.song_artists || video.artists || []) {
+    params.append('artist', artist)
+  }
+  if (video.duration_seconds) {
+    params.set('duration', String(video.duration_seconds))
+  }
+  return API.get(`/api/music-video/song?${params}`)
+}
+
+/** Save a music video next to the library song `file` (waits for it). */
+function downloadMusicVideo(videoId, file) {
+  return API.post('/api/music-video/download', { video_id: videoId, file })
+}
+
 function getUserStats() {
   return API.get('/api/users/stats')
 }
@@ -850,7 +944,71 @@ function getNowPlaying() {
 
 /** Tell the server what this tab plays (for the admins' Activity page). */
 function reportPlayback(report) {
-  return API.post('/api/activity/playback', report, { quiet: true })
+  return API.post('/api/activity/playback', named(report), { quiet: true })
+}
+
+/** `body` with the name the user gave this device, when there is one. */
+function named(body) {
+  const device_name = storedDeviceName()
+  return device_name ? { ...body, device_name } : body
+}
+
+/** This account's players (other tabs, the apps), for "Continue here". */
+function getPlaybackSessions() {
+  return API.get('/api/playback/sessions', {
+    params: { player: sessionID },
+    quiet: true,
+  })
+}
+
+/** Tell the player of session `id` that this tab took over (it pauses). */
+function transferPlayback(id) {
+  return API.post('/api/playback/transfer', named({ id }), { quiet: true })
+}
+
+/**
+ * Drive the player `id` of this account: `action` is play, pause, next,
+ * previous, seek (`extra.position`) or load (`extra.queue`, optional
+ * `extra.position`).
+ */
+function playbackCommand(id, action, extra = {}) {
+  return API.post('/api/playback/command', named({ id, action, ...extra }), {
+    quiet: true,
+  })
+}
+
+/** The account's synchronized-playback group, or `null` (data). */
+function getPlaybackSync() {
+  return API.get('/api/playback/sync', { quiet: true })
+}
+
+/** Start (or replace) the group: `leader` and `members` are session ids. */
+function startPlaybackSync(leader, members) {
+  return API.post('/api/playback/sync', { leader, members }, { quiet: true })
+}
+
+/** Take the member of session `id` out of the group (the leader ends it). */
+function leavePlaybackSync(id) {
+  return API.post('/api/playback/sync/leave', { id }, { quiet: true })
+}
+
+/**
+ * Ask to become the group's leader: accepted once the leader went quiet, or
+ * at once with `{ take: true }` (the device the user touches leads).
+ */
+function leadPlaybackSync(id, { take = false, claim = false } = {}) {
+  const body = claim ? { id, claim: true } : take ? { id, take: true } : { id }
+  return API.post('/api/playback/sync/lead', body, { quiet: true })
+}
+
+/** Only these members (`ids`, or `'all'`) sound; the others follow muted. */
+function outputPlaybackSync(ids) {
+  return API.post('/api/playback/sync/output', { ids }, { quiet: true })
+}
+
+/** End the group for everyone. */
+function stopPlaybackSync() {
+  return API.delete('/api/playback/sync', { quiet: true })
 }
 
 function listDevices() {
@@ -910,6 +1068,64 @@ function lowBitrateForget(files) {
   return API.post('/api/library/low-bitrate/forget', { files })
 }
 
+// ── Upgrade YouTube downloads (downtify/web/routes/youtube_upgrade.py) ──
+const YOUTUBE_UPGRADE = '/api/library/youtube-upgrade'
+
+function youtubeUpgradeStatus() {
+  return API.get(YOUTUBE_UPGRADE)
+}
+
+// `status`: waiting | upgraded | failed | fine | missing.
+// `reason`: only the failed files with that reason.
+function youtubeUpgradeFiles(status, limit = 200, reason = null) {
+  return API.get(`${YOUTUBE_UPGRADE}/files`, {
+    params: reason ? { status, limit, reason } : { status, limit },
+  })
+}
+
+function youtubeUpgradeStart() {
+  return API.post(`${YOUTUBE_UPGRADE}/start`)
+}
+
+function youtubeUpgradeStop() {
+  return API.post(`${YOUTUBE_UPGRADE}/stop`)
+}
+
+// No `reasons`: every failed file trying again could help.
+function youtubeUpgradeRetry(reasons = null) {
+  return API.post(`${YOUTUBE_UPGRADE}/retry`, reasons ? { reasons } : {})
+}
+
+function youtubeUpgradeNightly(on) {
+  return API.put(`${YOUTUBE_UPGRADE}/nightly`, { on })
+}
+
+// Recheck songs with no slskd copy. `which`: all | before | different;
+// `before`: an ISO instant, for `before`.
+function youtubeRecheckCount(which, before = null) {
+  return API.get(`${YOUTUBE_UPGRADE}/recheck`, {
+    params: before ? { which, before } : { which },
+  })
+}
+
+function youtubeRecheckStart(which, before = null) {
+  return API.post(
+    `${YOUTUBE_UPGRADE}/recheck`,
+    before ? { which, before } : { which }
+  )
+}
+
+// ── Song details (admins) ─────────────────────────────────────────
+// What Downtify saved about one library file.
+function getSongDetails(file) {
+  return API.get('/api/library/song-details', { params: { file } })
+}
+
+// Ask Navidrome now how that file matches (a few searches).
+function checkSongInNavidrome(file) {
+  return API.get('/api/library/song-details/navidrome', { params: { file } })
+}
+
 // ── Replacing a track's audio ─────────────────────────────────────
 function getReplaceCandidates(file, query = '') {
   return API.get('/api/library/replace/candidates', {
@@ -947,6 +1163,12 @@ function forgetHandReplaced(file) {
 // rewrites their album-artist tag and compilation flag in place.
 function setAlbumCompilation(files, compilation) {
   return API.post('/api/library/compilation', { files, compilation })
+}
+
+// A library album's editions and the songs it is missing (Complete
+// album) - see downtify/library/album_completion.py.
+function getAlbumCompletion(artist, album) {
+  return API.get('/api/library/albums/complete', { params: { artist, album } })
 }
 
 function getServerPort() {
@@ -1115,6 +1337,10 @@ function checkYtdlp() {
   return API.post('/api/ytdlp/check')
 }
 
+function repairYtdlp() {
+  return API.post('/api/ytdlp/repair')
+}
+
 function useYtdlp(version) {
   return API.post('/api/ytdlp/use', { version })
 }
@@ -1140,6 +1366,12 @@ function scanLibraryUsage(refresh = false) {
 // (`tz`, minutes east of UTC) - see downtify/web/routes/stats.py.
 function getStats(days = 30, tz = 0) {
   return API.get('/api/stats', { params: { days, tz } })
+}
+
+// Your year in music: the account's plays in calendar `year`, in the
+// viewer's days (`tz`) - see downtify/player/year_recap.py.
+function getYearStats(year, tz = 0) {
+  return API.get('/api/stats/year', { params: { year, tz } })
 }
 
 // A streamed song (not in the library) that played long enough: the play
@@ -1180,8 +1412,9 @@ function doctorCancel() {
 }
 
 // Pauses the download queue, then checks every slskd leftover.
-function doctorBrokenScan() {
-  return API.post('/api/doctor/broken/scan')
+// `thorough` also decodes every song once (slow), to find damaged ones.
+function doctorBrokenScan({ thorough = false } = {}) {
+  return API.post('/api/doctor/broken/scan', { thorough })
 }
 
 function doctorBrokenRedownload(files) {
@@ -1240,6 +1473,11 @@ function doctorDuplicatesMerge(keep, remove) {
   return API.post('/api/doctor/duplicates/merge', { keep, remove })
 }
 
+// Many groups in one Doctor job: `merges` is `[{ keep, remove }, …]`.
+function doctorDuplicatesMergeMany(merges) {
+  return API.post('/api/doctor/duplicates/merge-many', { merges })
+}
+
 // "Keep all": the files are different songs; not listed again.
 function doctorDuplicatesKeep(files) {
   return API.post('/api/doctor/duplicates/keep', { files })
@@ -1253,9 +1491,64 @@ function doctorNavidromeRepair(payload) {
   return API.post('/api/doctor/navidrome/repair', payload)
 }
 
+// Incomplete albums (downtify/doctor/incomplete_albums.py): check every
+// album in scope (`{ min_songs, compilations }`) as a Doctor job.
+function doctorAlbumsScan(scope = {}) {
+  return API.post('/api/doctor/albums/scan', scope)
+}
+
+// Queue what the listed albums lack: `[{ artist, album, edition }]`.
+function doctorAlbumsDownload(albums) {
+  return API.post('/api/doctor/albums/download', { albums })
+}
+
+// "Not interested": `[{ artist, album }]`, skipped until reset.
+function doctorAlbumsIgnore(albums) {
+  return API.post('/api/doctor/albums/ignore', { albums })
+}
+
+function doctorAlbumsIgnoreReset() {
+  return API.post('/api/doctor/albums/ignore/reset')
+}
+
 // A key for Aurral's Downtify plugin (downtify/web/routes/aurral.py).
 function aurralKey() {
   return API.post('/api/aurral/key')
+}
+
+// Subsonic apps (downtify/web/routes/subsonic.py): what an app needs, and
+// a new app password for the signed-in account (shown once).
+function subsonicInfo() {
+  return API.get('/api/auth/subsonic')
+}
+
+function subsonicPassword(name) {
+  return API.post('/api/auth/subsonic', { name })
+}
+
+// ListenBrainz (downtify/web/routes/listenbrainz.py): the signed-in
+// account's own plays sent to its ListenBrainz profile.
+function listenbrainzStatus() {
+  return API.get('/api/me/listenbrainz')
+}
+
+function listenbrainzSetToken(token, server = '') {
+  return API.put('/api/me/listenbrainz/token', { token, server })
+}
+
+function listenbrainzSwitches(values) {
+  return API.patch('/api/me/listenbrainz', values)
+}
+
+// The weekly playlists ListenBrainz makes for this account, which of
+// them are watched, and what happens to songs that leave them.
+function listenbrainzDiscovery() {
+  return API.get('/api/me/listenbrainz/discovery')
+}
+
+// { mode: 'keep' | 'unless_kept' | 'unless_played', weeks: 1-52 }
+function listenbrainzDiscoveryOptions(watchId, values) {
+  return API.patch(`/api/me/listenbrainz/discovery/${watchId}`, values)
 }
 
 // The Spotify companion (downtify/web/routes/spotify_companion.py).
@@ -1366,6 +1659,50 @@ function getTagRelease(source, id) {
 
 function getDuplicates() {
   return API.get('/api/library/duplicates')
+}
+
+// ── Maintenance ─────────────────────────────────────────────────────
+function maintenance() {
+  return API.get('/api/maintenance', { quiet: true })
+}
+
+function startMaintenance(kind) {
+  return API.post(`/api/maintenance/start/${encodeURIComponent(kind)}`)
+}
+
+function removeMaintenanceRun(runId) {
+  return API.delete(`/api/maintenance/runs/${encodeURIComponent(runId)}`)
+}
+
+/** Put a waiting run at `position` in line (1 = next). */
+function moveMaintenanceRun(runId, position) {
+  return API.post(`/api/maintenance/runs/${encodeURIComponent(runId)}/move`, {
+    position,
+  })
+}
+
+/** Pause (true) or resume (false) the queue: nothing new starts. */
+function pauseMaintenance(paused) {
+  return API.post('/api/maintenance/pause', { paused })
+}
+
+/** Focus mode: normal downloads wait while the maintenance queue works. */
+function setMaintenanceFocus(on) {
+  return API.post('/api/maintenance/focus', { on })
+}
+
+// ── Playlist and album covers ───────────────────────────────────────
+function coverCheck() {
+  return API.get('/api/covers/check', { quiet: true })
+}
+
+/** lookOnly: list what could be bigger and write nothing. */
+function startCoverCheck(lookOnly) {
+  return API.post('/api/covers/check', { look_only: Boolean(lookOnly) })
+}
+
+function stopCoverCheck() {
+  return API.post('/api/covers/check/stop')
 }
 
 // ── Queue ────────────────────────────────────────────────────────────
@@ -1562,7 +1899,21 @@ export default {
   discoverExternalPlaylists,
   importExternalPlaylists,
   getTrackLoudness,
+  getRadioSettings,
+  getRadioStatus,
+  prepareRadio,
+  saveRadioSettings,
+  checkRadioConnection,
   getLoudnessStatus,
+  maintenance,
+  startMaintenance,
+  removeMaintenanceRun,
+  moveMaintenanceRun,
+  pauseMaintenance,
+  setMaintenanceFocus,
+  coverCheck,
+  startCoverCheck,
+  stopCoverCheck,
   controlLoudness,
   editLibraryPlaylistTracks,
   reorderLibraryPlaylist,
@@ -1608,6 +1959,11 @@ export default {
   deleteUser,
   getUserStats,
   getMusicVideo,
+  searchMusicVideos,
+  getMusicVideos,
+  musicVideoPreviewURL,
+  musicVideoSong,
+  downloadMusicVideo,
   getMyStorage,
   getUsersStorage,
   setDefaultStorageQuota,
@@ -1616,6 +1972,17 @@ export default {
   getActivity,
   getNowPlaying,
   reportPlayback,
+  getPlaybackSessions,
+  transferPlayback,
+  playbackCommand,
+  getPlaybackSync,
+  startPlaybackSync,
+  leavePlaybackSync,
+  leadPlaybackSync,
+  outputPlaybackSync,
+  stopPlaybackSync,
+  send,
+  onOpen,
   listDevices,
   renameDevice,
   revokeDevice,
@@ -1634,18 +2001,30 @@ export default {
   createBackup,
   setBackupSchedule,
   backupDownloadURL,
+  diagnosticsExportURL,
   restoreBackup,
   restoreBackupFile,
   lowBitrateReport,
   lowBitrateSearch,
   lowBitrateReplace,
   lowBitrateForget,
+  youtubeUpgradeStatus,
+  youtubeUpgradeFiles,
+  youtubeUpgradeStart,
+  youtubeUpgradeStop,
+  youtubeUpgradeRetry,
+  youtubeUpgradeNightly,
+  youtubeRecheckCount,
+  youtubeRecheckStart,
+  getSongDetails,
+  checkSongInNavidrome,
   getReplaceCandidates,
   replaceAudio,
   replaceAudioFromFile,
   getHandReplaced,
   forgetHandReplaced,
   setAlbumCompilation,
+  getAlbumCompletion,
   getDiscover,
   getDiscoverDeezerCollections,
   getDiscoverSpotifyCollections,
@@ -1676,6 +2055,7 @@ export default {
   cancelLibraryUpgrade,
   getLibraryUsage,
   getStats,
+  getYearStats,
   recordStreamListen,
   clearStats,
   navidromeRatingsStatus,
@@ -1685,6 +2065,10 @@ export default {
   doctorScan,
   doctorCancel,
   doctorSlskdScan,
+  doctorAlbumsScan,
+  doctorAlbumsDownload,
+  doctorAlbumsIgnore,
+  doctorAlbumsIgnoreReset,
   doctorBrokenScan,
   doctorBrokenRedownload,
   doctorLeftoversClean,
@@ -1698,10 +2082,18 @@ export default {
   doctorPlaylistsApply,
   doctorPlaylistsApartReset,
   doctorDuplicatesMerge,
+  doctorDuplicatesMergeMany,
   doctorDuplicatesKeep,
   doctorDuplicatesKeepReset,
   doctorNavidromeRepair,
   aurralKey,
+  subsonicInfo,
+  subsonicPassword,
+  listenbrainzStatus,
+  listenbrainzSetToken,
+  listenbrainzSwitches,
+  listenbrainzDiscovery,
+  listenbrainzDiscoveryOptions,
   companionStatus,
   companionSave,
   companionUseAccount,
@@ -1750,6 +2142,7 @@ export default {
   getYtdlp,
   setYtdlp,
   checkYtdlp,
+  repairYtdlp,
   useYtdlp,
   restartForYtdlp,
   getCookiesStatus,

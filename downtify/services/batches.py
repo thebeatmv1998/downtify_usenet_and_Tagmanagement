@@ -39,6 +39,7 @@ from downtify.library.reconcile import (
 )
 from downtify.library.songs import LibrarySongs
 from downtify.library.track_index import (
+    is_spotify_id,
     normalize_spotify_track_id,
     resolve_existing_download,
 )
@@ -67,6 +68,7 @@ from downtify.playlists.hidden import (
 from downtify.services import downloads as download_service
 from downtify.services import playlist_sync
 from downtify.services import state as app_state
+from downtify.services import user_folders as user_folder_service
 from downtify.services.state import state
 from downtify.tagging.album_artist import as_playlist_album
 from downtify.usenet_provider import (
@@ -135,9 +137,7 @@ def _m3u_entries_for(
         }
 
     def _visible(song: dict[str, Any], filename: str) -> bool:
-        return not (
-            hidden.hides_song(song) or hidden.hides_file(filename)
-        )
+        return not (hidden.hides_song(song) or hidden.hides_file(filename))
 
     if not all_tracks:
         # No playlist track list to resolve against: list what the batch
@@ -145,8 +145,7 @@ def _m3u_entries_for(
         return [
             _entry(song, resolved[index])
             for index, song in enumerate(songs)
-            if resolved.get(index)
-            and _visible(song, resolved[index] or '')
+            if resolved.get(index) and _visible(song, resolved[index] or '')
         ]
 
     # ``all_tracks`` is the playlist's own full, ordered track list; the
@@ -582,6 +581,9 @@ async def process_batch(  # noqa: PLR0914
     user_id: int = 0,
     as_album: bool = False,
 ) -> None:
+    # Keep the original jobs so removing and re-adding an id cannot
+    # make a deferred worker start the replacement with stale options.
+    jobs = [state.download_jobs.get(sid) for sid in job_ids]
     # Resolve the playlist name up-front so all tracks land in a single,
     # per-playlist sub-folder. Loose batches (e.g. albums or unrelated
     # tracks) keep the legacy flat layout under download_dir. A caller
@@ -730,11 +732,16 @@ async def process_batch(  # noqa: PLR0914
             track_order=_order(index, song),
         )
         for index, (song, song_id) in enumerate(zip(songs, job_ids))
+        if jobs[index] is not None
+        and state.download_jobs.get(song_id) is jobs[index]
     ])
 
-    async def _bounded(index: int, song: dict[str, Any], song_id: str) -> None:
+    async def _bounded(index: int) -> None:
+        song, song_id = songs[index], job_ids[index]
         if download_control.is_cancelled(generation):
             resolved[index] = None
+            return
+        if state.download_jobs.get(song_id) is not jobs[index]:
             return
         try:
             filename = await download_service.run_download(
@@ -767,13 +774,7 @@ async def process_batch(  # noqa: PLR0914
                 tag_index=tag_index,
             )
 
-    await asyncio.gather(
-        *[
-            _bounded(i, s, sid)
-            for i, (s, sid) in enumerate(zip(songs, job_ids))
-        ],
-        return_exceptions=False,
-    )
+    await download_service.run_queue_workers(len(job_ids), _bounded)
 
     # Every track has been copied and tagged; SABnzbd album folders
     # used by this batch are no longer needed.
@@ -1124,7 +1125,8 @@ def known_spotify_playlist_sources(
                 )
         for row in state.playlist_catalog.list_playlists_with_spotify_id():
             sid = str(row['spotify_id'] or '').strip()
-            if not sid:
+            # An older version stored YouTube Music watches' ids here too.
+            if not is_spotify_id(sid):
                 continue
             if (
                 user_id is not None
@@ -1176,7 +1178,7 @@ def known_spotify_playlist_sources(
                     batch = batch_by_name.get(name)
                     if batch:
                         sid = str(batch['spotify_playlist_id']).strip()
-            if not sid or sid in sources:
+            if not is_spotify_id(sid) or sid in sources:
                 continue
             track_count = len(state.playlist_catalog.list_tracks(name))
             sources[sid] = {
@@ -1414,6 +1416,7 @@ def _playlist_completeness_report(
         subdir=subdir,
         catalog_filenames=catalog_filenames,
         owned_keys=owned,
+        folder=user_folder_service.folder_for(user_id or 0),
     )
     expected_count = len(tracks) or int(expected_hint or 0)
     if batch is not None and not expected_count:
@@ -1630,6 +1633,7 @@ def missing_tracks_for_playlist(
         subdir=subdir,
         catalog_filenames=catalog_filenames,
         owned_keys=owned,
+        folder=user_folder_service.folder_for(user_id or 0),
     )
     playlist_url = f'https://open.spotify.com/playlist/{sid}'
     return playlist_name, playlist_url, missing
@@ -1645,7 +1649,12 @@ async def submit_playlist_batch(
     cover_url: Optional[str] = None,
     user_id: int = 0,
     as_album: bool = False,
+    queued_by: str = '',
 ) -> dict[str, Any]:
+    """Queue *songs* as one batch. *queued_by* is what the queue says
+    put them there (``download_service.QUEUED_BY_KINDS``); by default a
+    playlist download, or an album one with *as_album*."""
+
     # An explicit album batch fetches one release for the whole record.
     # In a mixed playlist, a song that shares its album with another song
     # in the same batch is worth an album release too; a lone track from
@@ -1660,13 +1669,21 @@ async def submit_playlist_batch(
 
     valid_songs: list[dict[str, Any]] = []
     job_ids: list[str] = []
+    kind = queued_by or ('album' if as_album else 'playlist')
+    named = kind in {'playlist', 'album'}
     for song in songs:
         if not isinstance(song, dict):
             continue
-        key = album_cache_key(song)
-        prefer_album = as_album or bool(
-            key and album_counts.get(key, 0) > 1
+        name = ''
+        if named:
+            name = playlist_name or ''
+            if kind == 'album' and not name:
+                name = str(song.get('album_name') or '')
+        download_service.mark_queued_by(
+            song, kind, name, playlist_url if named else ''
         )
+        key = album_cache_key(song)
+        prefer_album = as_album or bool(key and album_counts.get(key, 0) > 1)
         prepared_song = (
             {**song, '_usenet_prefer_album': True} if prefer_album else song
         )

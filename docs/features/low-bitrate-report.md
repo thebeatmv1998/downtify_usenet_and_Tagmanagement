@@ -8,9 +8,11 @@ Older downloads can be low quality: a 128 kbps rip, 160 kbps audio from YouTube,
 
 Only admins can use it (see [Users & Sign-in](users.md#admins-and-users)). Finding copies needs [slskd](slskd-navidrome.md); replacing needs the [music trash](music-trash.md) to be on.
 
+Songs from YouTube saved as MP3 320 say 320 kbps but are really about 128–160 kbps, so this report doesn't list them: [Upgrade YouTube downloads](youtube-upgrade.md) finds and replaces those.
+
 ## Opening the report
 
-In the **Library**, open **Upgrade library** and press **Open the report** under **Low-bitrate report**.
+Open it from **Maintenance → Low-bitrate report**.
 
 The report lists every lossy file under **256 kbps** (change it with **List files**: under 128, 160, 192, 256 or 320 kbps), lowest bitrate first. Each row shows the bitrate, format, size and, when Downtify knows, where the file came from (YouTube, SoundCloud, Soulseek…). Lossless files (FLAC) are never listed, and neither are files whose bitrate can't be read.
 

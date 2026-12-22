@@ -76,6 +76,7 @@ from downtify.library.catalog import (
 from downtify.library.delete import (
     delete_library_files,
     delete_playlist_from_library,
+    files_used_outside_playlist,
     remove_playlist_shell,
 )
 from downtify.library.paths_cache import (
@@ -142,6 +143,7 @@ from downtify.playlists.shares import (
 )
 from downtify.services import access, ownership, playlist_sync
 from downtify.services import batches as batch_jobs
+from downtify.services import downloads as download_service
 from downtify.services import likes as like_service
 from downtify.services import state as app_state
 from downtify.services.state import state
@@ -1303,9 +1305,19 @@ async def _delete_owned_playlist(
             for item in (match.get('files') or [])
             if str(item or '').strip()
         ]
+        organize = bool(
+            state.settings.get('organize_by_artist', False)
+            or state.settings.get('organize_by_album', False)
+        )
+        ctx = app_state.library_context()
+        protected = files_used_outside_playlist(
+            name, ctx, state, organized=organize
+        )
         to_delete: list[str] = []
         released = 0
         for stored in files:
+            if stored in protected:
+                continue
             action, key = ownership.ownership_action(stored, request)
             if action == 'delete' and key:
                 to_delete.append(stored)
@@ -1316,18 +1328,12 @@ async def _delete_owned_playlist(
             stored: ownership.stored_content_key(stored)
             for stored in to_delete
         }
-        batch = delete_library_files(
-            to_delete, app_state.library_context(), state, log_failures=False
-        )
+        batch = delete_library_files(to_delete, ctx, state, log_failures=False)
         for gone in batch.get('deleted') or []:
             if keys.get(gone):
-                ownership.drop_file_owners(keys[gone])
+                ownership.forget_deleted_file(gone, keys[gone])
         if state.playlist_catalog is not None:
             state.playlist_catalog.delete_playlist(name)
-        organize = bool(
-            state.settings.get('organize_by_artist', False)
-            or state.settings.get('organize_by_album', False)
-        )
         shell = remove_playlist_shell(
             name, download_dir, organize_by_artist=organize
         )
@@ -1698,6 +1704,10 @@ async def download_missing_playlist_tracks_endpoint(
         song = dict(track)
         song['downtify_playlist_url'] = resolved_url
         song['downtify_track_order'] = index
+        # Named here: the batch works the name out itself, later.
+        download_service.mark_queued_by(
+            song, 'playlist', playlist_name or '', resolved_url
+        )
         songs.append(song)
 
     result = await batch_jobs.submit_playlist_batch(

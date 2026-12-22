@@ -58,10 +58,7 @@ function pollHealth(attempt = 0) {
       await refresh()
       if (error.value) return
       const health = status.value.health || {}
-      if (
-        (!health.checked_at || health.state === 'unknown') &&
-        attempt < 15
-      ) {
+      if ((!health.checked_at || health.state === 'unknown') && attempt < 15) {
         pollHealth(attempt + 1)
       }
     },

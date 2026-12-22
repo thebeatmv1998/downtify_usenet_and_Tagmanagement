@@ -52,12 +52,14 @@ from downtify.downloads.log import (
 )
 from downtify.downloads.naming import sanitize_file_name
 from downtify.downloads.policy import DownloadPolicyBlocked
+from downtify.library import album_covers, user_folders
 from downtify.library import name_index as library_name_index
 from downtify.library.catalog import UPGRADE_STAGING_MARKER, song_key
 from downtify.library.metadata import read_audio_metadata
 from downtify.library.name_index import AUDIO_EXTENSIONS
 from downtify.library.paths import (
     library_stored_path,
+    locate_library_file,
     slskd_dir_from_downloader,
 )
 from downtify.metadata import deezer as deezer_mod
@@ -82,6 +84,7 @@ from downtify.sources.providers import (
 from downtify.sources.slskd import download_from_slskd, normalize_slskd_quality
 from downtify.sources.slskd import take_miss as take_slskd_miss
 from downtify.sources.ytdlp import health as ytdlp_health
+from downtify.sources.ytdlp import runtime as ytdlp_runtime
 from downtify.sources.ytdlp.cookie_refresh import note_ytdlp_message
 from downtify.sources.ytdlp.cookies import (
     CookiesStore,
@@ -89,7 +92,7 @@ from downtify.sources.ytdlp.cookies import (
     private_cookiefile,
 )
 from downtify.sources.ytdlp.folder import YtdlpFolder
-from downtify.tagging import cover_sources
+from downtify.tagging import cover_sources, cover_variants
 from downtify.tagging import lyrics as lyrics_mod
 from downtify.tagging import replaygain as replaygain_mod
 from downtify.tagging.album_artist import VARIOUS_ARTISTS, filing_artist
@@ -637,6 +640,26 @@ def _decode_summary(
     return ', '.join(parts)
 
 
+def can_decode_check() -> bool:
+    """Whether :func:`audio_damage` can run (ffmpeg and ffprobe are
+    installed)."""
+
+    return bool(shutil.which('ffmpeg') and shutil.which('ffprobe'))
+
+
+def audio_damage(path: Path) -> str:
+    """Decode the library file *path* once, with the same rule a new
+    download is checked by (:func:`_audio_damaged`, against the length
+    its header states): what decoding found (see :func:`_decode_summary`)
+    when it is damaged, ``''`` when it decodes fine. Raises when it can't
+    tell (ffmpeg missing, failing or timing out)."""
+
+    audio = _decode_audio(path)
+    if not _audio_damaged(*audio):
+        return ''
+    return _decode_summary(audio)
+
+
 def _damaged_source(
     path: Optional[Path], format_id: str, expected_seconds: Optional[float]
 ) -> Optional[str]:
@@ -830,24 +853,22 @@ def _holds_folder(parent: Path, name: str, candidate: str) -> bool:
     )
 
 
-# Order matters — yt-dlp tries clients top-to-bottom and uses the first one
-# that yields usable formats. `ios` and `android` lead because they still
-# provide audio formats in containers without a JS runtime, even though
-# YouTube now requires a GVS PO Token for their HTTPS/HLS formats (those
-# are skipped with a warning, but lower-quality streams remain available).
-# `web_embedded` and `web` need a JS runtime for signature/n-challenge
-# solving; without one, they yield no audio at all — so they're kept as
-# last-resort fallbacks only. `mweb` and `tv` are included as hail-mary
-# clients: `mweb` needs a PO Token too, and `tv` is affected by a DRM
-# experiment (yt-dlp #12563), but including them costs nothing.
-_DEFAULT_YT_PLAYER_CLIENTS = (
-    'ios',
-    'android',
-    'web_embedded',
-    'mweb',
-    'web',
-    'tv',
-)
+# Order matters — yt-dlp asks every client below and downloads the best
+# format any of them offers. `tv_samsung` and `visionos` lead: they are
+# yt-dlp's own defaults and still serve plain audio-only formats (251 etc.)
+# while YouTube forces SABR streaming on the others. `visionos` (like `ios`
+# and `android`) needs no JavaScript runtime but doesn't take cookies;
+# `tv_samsung` does, so it is the one that still works when YouTube cookies
+# are set — yt-dlp then skips every client that doesn't take cookies, and
+# without it only `web_embedded` and friends were left, whose best format
+# is an HLS video stream YouTube answers with empty fragments ("The
+# downloaded file is empty"). `ios` and `android` stay as fallbacks:
+# without a PO token they mostly offer format 18 (360p video), but that
+# still beats nothing. `web_embedded` and `web` need a JS runtime for
+# signature/n-challenge solving; `mweb` needs a PO Token and `tv` is
+# affected by a DRM experiment (yt-dlp #12563), but including them costs
+# nothing.
+_DEFAULT_YT_PLAYER_CLIENTS = ytdlp_runtime.DEFAULT_PLAYER_CLIENTS
 
 # Warning substrings emitted by yt-dlp that are known-harmless: they mean
 # some optional format sources are skipped, but other clients in the list
@@ -911,11 +932,10 @@ class _YtdlpLogger:
 
 
 def _yt_player_clients() -> list[str]:
-    raw = os.getenv('DOWNTIFY_YT_PLAYER_CLIENTS', '').strip()
-    if not raw:
-        return list(_DEFAULT_YT_PLAYER_CLIENTS)
-    clients = [c.strip() for c in raw.split(',') if c.strip()]
-    return clients or list(_DEFAULT_YT_PLAYER_CLIENTS)
+    """``DOWNTIFY_YT_PLAYER_CLIENTS``, else Downtify's own list (the
+    self-repair may leave the clients to yt-dlp instead: see
+    :func:`downtify.sources.ytdlp.runtime.youtube_options`)."""
+    return ytdlp_runtime.configured_player_clients()
 
 
 def _yt_po_tokens() -> list[str]:
@@ -977,6 +997,26 @@ def youtube_extractor_args() -> dict[str, Any]:
         # nesting them under 'youtube' is silently ignored by yt-dlp.
         result['youtubepot-bgutilhttp'] = {'base_url': [pot_provider]}
     return result
+
+
+def youtube_download_options() -> dict[str, Any]:
+    """The runtime's YouTube options (clients, challenge solver, Deno) plus
+    the PO Tokens and PO Token provider sidecar from the environment."""
+
+    options = ytdlp_runtime.youtube_options()
+    extractor = dict(options.get('extractor_args') or {})
+    youtube_args = dict(extractor.get('youtube') or {})
+    po_tokens = _yt_po_tokens()
+    if po_tokens:
+        youtube_args['po_token'] = po_tokens
+    if youtube_args:
+        extractor['youtube'] = youtube_args
+    pot_provider = _yt_pot_provider_url()
+    if pot_provider:
+        extractor['youtubepot-bgutilhttp'] = {'base_url': [pot_provider]}
+    if extractor:
+        options['extractor_args'] = extractor
+    return options
 
 
 _cookies_file_warned = False
@@ -1357,6 +1397,9 @@ class Downloader:
             'avoid_formats': normalize_formats(raw.get('avoid_formats')),
             'max_parallel_downloads': _int(
                 raw.get('max_parallel_downloads'), 3, 1, 8
+            ),
+            'maintenance_download_slots': _int(
+                raw.get('maintenance_download_slots'), 0, 0, 8
             ),
         }
 
@@ -1743,8 +1786,12 @@ class Downloader:
         Only runs when organizing by album, so ``target_dir`` is the
         album's own folder. ``song['cover_url']`` already points at the
         largest image Spotify offers (see ``spotify._largest_image``).
-        Skipped when ``cover.jpg`` already exists so the art is fetched
-        once per album rather than once per track. ``cover_bytes``, when
+        Not downloaded again when ``cover.jpg`` already exists, so the
+        art is fetched once per album rather than once per track; a
+        later song of the album that came with a bigger cover
+        (``cover_bytes``) replaces a smaller saved one, so an album
+        started by an old download catches up (see
+        :mod:`downtify.library.album_covers`). ``cover_bytes``, when
         already fetched for embedding, is written instead of downloading
         the image again.
         """
@@ -1753,6 +1800,8 @@ class Downloader:
             return
         cover_path = target_dir / 'cover.jpg'
         if cover_path.exists():
+            if cover_bytes:
+                album_covers.follow_song_cover(target_dir, cover_bytes)
             return
         data = cover_bytes or _download_cover(song.get('cover_url', ''))
         if not data:
@@ -1861,10 +1910,13 @@ class Downloader:
 
         output_parts = self._format_output_parts(song)
         leading = self._subdir_parts(self._effective_subdir(song, subdir))
+        # The account's own folder (issue #695) comes first, as it is.
+        own = user_folders.song_folder(song)
+        base = [own] if own else []
         if self.organize_by_artist or self.organize_by_album:
-            kept, named = [], leading + output_parts[:-1]
+            kept, named = base, leading + output_parts[:-1]
         else:
-            kept, named = leading, output_parts[:-1]
+            kept, named = base + leading, output_parts[:-1]
         if match_case:
             named = self._case_matched(
                 self.download_dir.joinpath(*kept), named
@@ -1949,19 +2001,38 @@ class Downloader:
                     )
             return exact
         wanted = [p.casefold() for p in self._format_output_parts(song)]
-        if song.get('_monitor_release'):
-            return self._scan_library(wanted[-1], wanted[:-1], song)
-        named = self._scan_library(wanted[-1], wanted[:-1])
-        if named is not None:
-            return named
+        release = song if song.get('_monitor_release') else None
+        own = user_folders.song_folder(song)
+        found = self._scan_library(wanted[-1], wanted[:-1], release, own)
+        if found is None and release is None:
+            found = self._find_by_tags(song, own)
+        if found is not None:
+            return found
+        # Not in the account's own folder: a copy someone else has is
+        # linked in rather than downloaded again.
+        elsewhere = self._scan_library(wanted[-1], wanted[:-1], release)
+        if elsewhere is None and release is None:
+            elsewhere = self._find_by_tags(song, '')
+        if elsewhere is None:
+            return None
+        return self.place_in_user_folder(song, elsewhere, subdir)
+
+    def _find_by_tags(
+        self, song: dict[str, Any], within: str = ''
+    ) -> Optional[str]:
+        """A library file holding *song* matched by its artist/title tags.
+
+        Track IDs and rendered paths can change between Spotify/YouTube,
+        imports, tag edits and output-layout changes. Tags are the identity.
+        *within* narrows the search to one account's folder.
+        """
+
         artists = song.get('artists') or [song.get('artist') or '']
         key = song_key(
             str(artists[0]), str(song.get('name') or song.get('title') or '')
         )
         if not all(key.split('|')):
             return None
-        # Track IDs and rendered paths can change between Spotify/YouTube,
-        # imports, tag edits and output-layout changes. Tags are the identity.
         roots = [(self.download_dir, '')]
         slskd = slskd_dir_from_downloader(self)
         if slskd is not None and slskd != self.download_dir:
@@ -1994,26 +2065,69 @@ class Downloader:
                         meta,
                     )
                 names = meta.get('artists') or []
-                if (
+                if not (
                     names
                     and song_key(str(names[0]), str(meta.get('title') or ''))
                     == key
                 ):
-                    return f'{prefix}{entry.relative_to(root).as_posix()}'
+                    continue
+                rel_name = f'{prefix}{entry.relative_to(root).as_posix()}'
+                if within and not user_folders.in_folder(rel_name, within):
+                    continue
+                return rel_name
         return None
+
+    def user_folder_path(
+        self, song: dict[str, Any], subdir: Optional[str], suffix: str
+    ) -> str:
+        """The library path a download of *song* gets, with *suffix*
+        (``.mp3``) - inside its account's folder when it has one."""
+
+        _target_dir, prefix, basename = self._expected_location(song, subdir)
+        return f'{prefix}{basename}{suffix}'
+
+    def place_in_user_folder(
+        self,
+        song: dict[str, Any],
+        stored: str,
+        subdir: Optional[str] = None,
+    ) -> Optional[str]:
+        """*stored* (a library file holding *song*) put where *song*
+        downloads to in its account's folder (a hard link, else a copy)
+        and that path; *stored* itself without a folder, or when it is in
+        it already. ``None`` when it couldn't be put there."""
+
+        own = user_folders.song_folder(song)
+        if not own or user_folders.in_folder(stored, own):
+            return stored
+        source = locate_library_file(
+            stored, self.download_dir, slskd_dir_from_downloader(self)
+        )
+        if source is None:
+            return None
+        with self._folder_case_lock:
+            target = self.user_folder_path(song, subdir, source.suffix)
+            placed = user_folders.place_file(source, self.download_dir, target)
+        if placed:
+            library_name_index.note_saved(self.download_dir, placed)
+        return placed
 
     def _scan_library(
         self,
         stem: str,
         parents: list[str],
         release: Optional[dict[str, Any]] = None,
+        within: str = '',
     ) -> Optional[str]:
         """The first audio file in folder order named *stem* (casefolded)
-        under folders ending in *parents*. Reads the in-memory listing
+        under folders ending in *parents* - only inside the folder
+        *within*, when given. Reads the in-memory listing
         (:mod:`library_name_index`), not the whole folder each time."""
 
         root_dir = self.download_dir
         for rel_name in library_name_index.candidates(root_dir, stem):
+            if within and not user_folders.in_folder(rel_name, within):
+                continue
             rel = Path(rel_name)
             path = root_dir / rel
             if not path.is_file():
@@ -2376,7 +2490,12 @@ class Downloader:
                     break
                 except Exception as exc:
                     last_error = exc
-                    if attempt < MAX_SOURCE_ATTEMPTS:
+                    if (
+                        attempt < MAX_SOURCE_ATTEMPTS
+                        # _run_readable already retried this one with its own
+                        # growing backoff; do not multiply the wait.
+                        and not _is_page_reload_error(exc)
+                    ):
                         logger.warning(
                             'Audio source {} failed (attempt {}/{}): {}',
                             provider,
@@ -2666,8 +2785,7 @@ class Downloader:
             hint = (
                 ' - turn SoundCloud on in Settings > Audio sources to '
                 'download SoundCloud tracks'
-                if soundcloud_track_url(song)
-                and 'soundcloud' not in enabled
+                if soundcloud_track_url(song) and 'soundcloud' not in enabled
                 else ''
             )
             source = 'an audio match' if audio_enabled else 'a YouTube match'
@@ -3019,8 +3137,11 @@ class Downloader:
         cleanup_source: Optional[Path] = None
         lookups = _MetadataLookups(self, song)
         try:
-            if provider == 'slskd' and self.slskd_settings.get(
-                'leave_in_place', True
+            if (
+                provider == 'slskd'
+                and self.slskd_settings.get('leave_in_place', True)
+                # A song for an account's own folder is copied into it.
+                and not user_folders.song_folder(song)
             ):
                 final_path = source_path
                 target_dir = source_path.parent
@@ -3157,22 +3278,11 @@ class Downloader:
             'fragment_retries': 10,
             'extractor_retries': 3,
             'socket_timeout': 30,
-            # The default `web` player_client is the one most aggressively
-            # gated by YouTube's "Sign in to confirm you're not a bot"
-            # check on datacenter IPs. `tv` and `mweb` almost always
-            # bypass it. Order matters — yt-dlp tries them in sequence.
-            # PO Tokens from DOWNTIFY_YT_PO_TOKEN are merged in by the
-            # helper (they unlock the GVS-gated ios/android/mweb formats).
-            'extractor_args': youtube_extractor_args(),
-            # `web`/`web_embedded` need a JS runtime to solve YouTube's
-            # signature/n-challenges (see the comment on
-            # _DEFAULT_YT_PLAYER_CLIENTS above) — that's the only real
-            # fallback once `ios`/`android` get SABR-gated. yt-dlp
-            # refuses to fetch its EJS challenge-solver script by
-            # default, so without this the JS runtime never actually
-            # gets used and those two clients silently yield no audio
-            # (see henriquesebastiao/downtify#247).
-            'remote_components': ['ejs:github'],
+            # Player clients, the challenge solver and the Deno it runs:
+            # the same for downloads, the player and the yt-dlp test.
+            # PO Tokens and the PO Token provider sidecar are merged in
+            # by youtube_download_options().
+            **youtube_download_options(),
             # Light pacing so we don't trigger 429 rate limits when the
             # user fires off multiple downloads back-to-back.
             'sleep_interval_requests': 1,
@@ -3658,10 +3768,17 @@ def _lookup_result(
 def _download_cover(url: str) -> Optional[bytes]:
     """The cover at *url*. A small Spotify cover (300 or 64 px) is asked
     for at Spotify's 640 px size first, and at *url* as given only when
-    that fails."""
+    that fails. A playlist picture is first asked for in a bigger size
+    its service has but doesn't list (Spotify's 1280 px, Deezer's
+    1200 px; see :mod:`downtify.tagging.cover_variants`)."""
 
     if not url:
         return None
+    # Not every picture has the bigger size, so a miss quietly moves on.
+    for bigger in cover_variants.larger_variants(url):
+        data = _fetch_cover(bigger, quiet=True)
+        if data and image_short_side(data):
+            return data
     largest = spotify_mod.largest_cover_url(url)
     if largest != url:
         data = _fetch_cover(largest)
@@ -3670,12 +3787,17 @@ def _download_cover(url: str) -> Optional[bytes]:
     return _fetch_cover(url)
 
 
-def _fetch_cover(url: str) -> Optional[bytes]:
+def _fetch_cover(url: str, *, quiet: bool = False) -> Optional[bytes]:
     try:
         response = httpx.get(url, timeout=15)
         response.raise_for_status()
     except Exception:
-        logger.opt(exception=True).warning('Failed to fetch cover art {}', url)
+        if quiet:
+            logger.debug('No cover art at {}', url)
+        else:
+            logger.opt(exception=True).warning(
+                'Failed to fetch cover art {}', url
+            )
         return None
     return response.content
 

@@ -28,6 +28,7 @@ from downtify.integrations import (
 from downtify.library.external import (
     effective_external_library,
 )
+from downtify.maintenance import slots as maintenance_slots
 from downtify.sources import providers, slskd_outage
 from downtify.sources.deemix import DEFAULT_SETTINGS as DEEMIX_DEFAULTS
 from downtify.sources.deemix import (
@@ -121,9 +122,16 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # the copy the library already has (issue #546).
     'artist_watch_complete_albums': False,
     'max_parallel_downloads': 3,
+    # Download slots kept for maintenance downloads (Low-bitrate Replace,
+    # Upgrade YouTube downloads); 0 = they share the
+    # "Parallel downloads" slots (downtify/maintenance/slots.py).
+    'maintenance_download_slots': 0,
     # Pause downloads while a folder Downtify writes to has less free
     # space than this, in GB (downtify/downloads/disk_guard.py); 0 = never.
     'min_free_space_gb': 5,
+    # Memory the heavy library jobs (Doctor, Library upgrade, loudness...)
+    # share, in GB; 0 = work it out from the container's own limit.
+    'memory_budget_gb': 0,
     'download_delay_seconds': 0,
     'download_retry_budget_minutes': 0,
     'max_track_duration_seconds': MAX_TRACK_DURATION_SECONDS,
@@ -149,6 +157,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Let Aurral use Downtify as a download source (downtify/integrations/aurral.py,
     # Settings > Apps > Aurral). Off: nothing changes.
     'aurral_enabled': False,
+    # The Subsonic API for Subsonic apps (downtify/web/routes/subsonic.py,
+    # Settings > Apps > Subsonic apps). Apps still need an app password.
+    'subsonic_enabled': True,
+    # Subsonic searches also list YouTube Music songs not downloaded yet.
+    'subsonic_online_search': True,
     'download_cover_art': True,
     'overwrite_existing_files': True,
     # With overwrite_existing_files on, a song downloaded again only
@@ -248,6 +261,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # downloaded and those of the playlists they may open. Admins still
     # see everything. See ``allowed_entry_keys``.
     'per_user_library': False,
+    # Each account downloads into a folder of its own inside the music
+    # folder (issue #695, ``downtify/library/user_folders.py``). Off:
+    # everything goes straight into the music folder, as before.
+    'user_folders': False,
     # The Navidrome account's plays and stars count in admins' Discover
     # (issue #423, ``downtify/integrations/navidrome_listens.py``).
     'discover_navidrome_plays': False,
@@ -533,6 +550,9 @@ def effective_slskd_settings(settings: dict[str, Any]) -> dict[str, Any]:
         'max_parallel_downloads': _setting_int(
             settings, 'max_parallel_downloads', 3, minimum=1, maximum=8
         ),
+        'maintenance_download_slots': _setting_int(
+            settings, 'maintenance_download_slots', 0, minimum=0, maximum=8
+        ),
         'avoid_formats': normalize_formats(
             settings.get('avoid_formats'),
             exclude=[settings.get('format') or 'mp3'],
@@ -796,6 +816,9 @@ def load_settings(path: Path) -> dict[str, Any]:
                     merged[k] = v
             merged['max_parallel_downloads'] = clamp_parallel_downloads(
                 merged['max_parallel_downloads']
+            )
+            merged['maintenance_download_slots'] = maintenance_slots.clamp(
+                merged['maintenance_download_slots']
             )
             merged['download_delay_seconds'] = clamp_download_delay(
                 merged['download_delay_seconds']

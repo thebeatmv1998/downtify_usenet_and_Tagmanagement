@@ -181,7 +181,9 @@ def current_cover(path: Path) -> Optional[CoverCandidate]:
 
 #: The bundled placeholder image, embedded when no source has a cover —
 #: players like Navidrome clients misbehave on tracks with no art at all.
-_DEFAULT_COVER_PATH = Path(__file__).resolve().parent.parent / 'default_cover.png'
+_DEFAULT_COVER_PATH = (
+    Path(__file__).resolve().parent.parent / 'default_cover.png'
+)
 _default_cover_cache: Optional[CoverCandidate] = None
 
 

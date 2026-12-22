@@ -65,12 +65,17 @@ export const NAV = [
       { title: 'Replace Audio', page: 'features/replace-audio.md' },
       { title: 'Low-bitrate Report', page: 'features/low-bitrate-report.md' },
       {
+        title: 'Upgrade YouTube Downloads',
+        page: 'features/youtube-upgrade.md',
+      },
+      {
         title: 'Artist Photo, Banner & Bio',
         page: 'features/artist-images.md',
       },
       { title: 'Storage & Usage', page: 'features/storage-usage.md' },
       { title: 'Music Trash', page: 'features/music-trash.md' },
       { title: 'Doctor', page: 'features/doctor.md' },
+      { title: 'Maintenance', page: 'features/maintenance.md' },
     ],
   },
   {
@@ -127,6 +132,8 @@ export const NAV = [
       { title: 'Stats', page: 'features/stats.md' },
       { title: 'Podcasts', page: 'features/podcasts.md' },
       { title: 'Mobile Apps', page: 'features/mobile-apps.md' },
+      { title: 'Subsonic apps', page: 'features/subsonic.md' },
+      { title: 'ListenBrainz', page: 'features/listenbrainz.md' },
       { title: 'Install as an App (PWA)', page: 'features/pwa.md' },
     ],
   },
@@ -151,8 +158,10 @@ export const NAV = [
     items: [
       { title: 'Users & Sign-in', page: 'features/users.md' },
       { title: 'Storage Quotas', page: 'features/storage-quotas.md' },
+      { title: 'A Folder for Each User', page: 'features/user-folders.md' },
       { title: 'Server Settings', page: 'features/server.md' },
       { title: 'Backups', page: 'features/backups.md' },
+      { title: 'Export Diagnostics', page: 'features/diagnostics.md' },
       { title: 'Notifications', page: 'features/notifications.md' },
       { title: 'Library-only mode', page: 'features/library-only.md' },
       { title: 'Outbound Proxy', page: 'features/outbound-proxy.md' },

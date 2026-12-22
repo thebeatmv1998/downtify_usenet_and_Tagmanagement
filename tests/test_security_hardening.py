@@ -61,9 +61,7 @@ def test_hidden_library_files_are_refused_for_users(monkeypatch):
             {'file': 'hidden.mp3', 'content_key': 'hidden-key'},
         ],
     )
-    monkeypatch.setattr(
-        access.app_state, 'library_context', lambda: None
-    )
+    monkeypatch.setattr(access.app_state, 'library_context', lambda: None)
 
     request = object()
     assert access.file_visible_to('visible.mp3', request) is True

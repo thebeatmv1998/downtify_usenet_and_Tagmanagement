@@ -49,6 +49,13 @@ REMOTE_PREFIXES = (
     '/api/library/replace/candidates',
     '/api/playlists/incomplete',
     '/api/playlists/batches/',
+    # Looking an album's editions up on Deezer / YouTube Music.
+    '/api/library/albums/complete',
+    # Music videos on the search page (searching, previewing, fetching).
+    '/api/music-video/search',
+    '/api/music-video/preview',
+    '/api/music-video/song',
+    '/api/music-video/download',
 )
 REMOTE_ACTIONS = {
     '/api/artists/profile/bio',
@@ -65,6 +72,10 @@ REMOTE_ACTIONS = {
     '/api/deemix/test',
     '/api/slskd/test',
     '/api/navidrome/ratings/run',
+    # The Doctor's Incomplete albums: looking every album up, and
+    # queueing what they lack.
+    '/api/doctor/albums/scan',
+    '/api/doctor/albums/download',
 }
 
 

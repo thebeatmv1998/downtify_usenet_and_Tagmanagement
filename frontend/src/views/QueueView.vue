@@ -3,7 +3,8 @@
     class="mx-auto flex max-w-[1680px] flex-col gap-6 px-4 pt-6 sm:px-6 md:pt-8 lg:px-10"
   >
     <PageHeader :title="t('queue.title')" :subtitle="subtitle">
-      <template v-if="auth.isAdmin.value">
+      <!-- During Focus the message below has the button. -->
+      <template v-if="auth.isAdmin.value && !queuePause.focus.value">
         <UiButton
           v-if="queuePause.paused.value"
           variant="primary"
@@ -60,7 +61,37 @@
     </PageHeader>
 
     <div
-      v-if="queuePause.paused.value"
+      v-if="queuePause.focus.value"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line-2 bg-surface p-4"
+    >
+      <div role="status" class="flex min-w-0 flex-1 basis-60 items-start gap-3">
+        <AppIcon
+          :name="queuePause.draining.value ? 'clock' : 'gauge'"
+          :size="20"
+          class="mt-0.5 text-accent"
+        />
+        <div class="min-w-0">
+          <p class="text-sm font-semibold">{{ t('queue.focusTitle') }}</p>
+          <p class="mt-0.5 text-[13px] text-muted">
+            <template v-if="queuePause.draining.value">
+              {{ t('queue.pausingBody', { count: queuePause.status.active }) }}
+            </template>
+            {{ t('queue.focusBody') }}
+          </p>
+        </div>
+      </div>
+      <UiButton
+        v-if="auth.isAdmin.value"
+        variant="primary"
+        icon="play"
+        :loading="queuePause.busy.value"
+        @click="toggleQueue(queuePause.resume)"
+      >
+        {{ t('queue.focusResume') }}
+      </UiButton>
+    </div>
+    <div
+      v-else-if="queuePause.paused.value"
       role="status"
       class="flex items-start gap-3 rounded-[14px] border border-line-2 bg-surface p-4"
     >
@@ -90,11 +121,14 @@
       </div>
     </div>
 
+    <YoutubeUpgradeBanner v-if="auth.isAdmin.value" />
+
     <UiTabs :items="tabs" :model-value="tab" />
 
     <div class="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div class="flex min-w-0 flex-col gap-3">
-        <StillMissing v-if="tab === 'missing'" />
+        <!-- Above the list, with a v-if of its own: placed inside the
+             chain below, it took the list's place on the Failed tab. -->
         <div
           v-if="tab === 'failed' && items.length"
           ref="failedTools"
@@ -107,6 +141,7 @@
           />
           <FailedBySource v-if="bySource" :items="items" />
         </div>
+        <StillMissing v-if="tab === 'missing'" />
         <!-- The server's queue isn't read yet: not "nothing queued". -->
         <UiSkeletonRows
           v-else-if="!queue.length && !queueSynced"
@@ -132,9 +167,11 @@
           :title="t(`queue.emptyTab.${tab}`)"
           :body="
             tab === 'active' && counts.queued
-              ? queuePause.paused.value
-                ? t('queue.pausedBody')
-                : t('queue.waitingHint', { count: counts.queued })
+              ? queuePause.focus.value
+                ? t('queue.focusBody')
+                : queuePause.paused.value
+                  ? t('queue.pausedBody')
+                  : t('queue.waitingHint', { count: counts.queued })
               : ''
           "
         />
@@ -298,6 +335,7 @@ import CsvImport from '/src/components/queue/CsvImport.vue'
 import SlskdMisses from '/src/components/queue/SlskdMisses.vue'
 import StillMissing from '/src/components/queue/StillMissing.vue'
 import FailedBySource from '/src/components/queue/FailedBySource.vue'
+import YoutubeUpgradeBanner from '/src/components/queue/YoutubeUpgradeBanner.vue'
 import UiSwitch from '/src/components/ui/UiSwitch.vue'
 import {
   queueSynced,
@@ -310,7 +348,7 @@ import { useLibrary } from '/src/model/library'
 import { useQueuePause } from '/src/model/queuePause'
 import { useStillMissing } from '/src/model/stillMissing'
 import { useUi } from '/src/model/ui'
-import { queueRowEstimate } from '/src/lib/queueList'
+import { queueRowEstimate, queueRowKey } from '/src/lib/queueList'
 import { shouldJumpToActive } from '/src/lib/queueTab'
 import { queueWatches, watchCover } from '/src/lib/queueWatches'
 import { watchRouteFor } from '/src/lib/watchStats'
@@ -368,6 +406,9 @@ const TABS = ['active', 'queued', 'done', 'failed', 'missing', 'all']
 const tab = computed(() => {
   const requested = String(route.params.tab || '')
   if (TABS.includes(requested)) return requested
+  // During Focus nothing starts: the In progress tab explains why instead
+  // of showing an empty list.
+  if (queuePause.focus.value) return 'active'
   // Show the whole outstanding batch by default: the active tab alone
   // hides every waiting song, which made an album look like one track.
   return 'all'
@@ -411,6 +452,7 @@ const virtualizer = useWindowVirtualizer(
   computed(() => ({
     count: items.value.length,
     estimateSize: (index) => queueRowEstimate(items.value[index]?.state),
+    getItemKey: (index) => queueRowKey(items.value, index),
     overscan: 8,
     scrollMargin: scrollMargin.value,
   }))

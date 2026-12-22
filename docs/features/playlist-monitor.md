@@ -34,7 +34,11 @@ With **Download again if the file exists** off (Settings → Downloads), a track
 
 A separate sweep runs every hour and checks whether each downloaded track's file is still available in the registered library folders: the downloads folder, the slskd source folder and **Existing music folders**, including read-only mounts. Tracks still present in a configured external folder keep their download records. Files no longer found in any of those locations are forgotten, so the track becomes eligible for download again on the next watch check after that hourly sweep, not instantly.
 
-The external folder list is read again on every hourly sweep, so saving or reordering it takes effect without restarting Downtify. Removing a folder from Settings leaves its audio untouched, but watch records pointing only into that now-unmapped folder are no longer considered available. A temporarily unavailable mount is also treated as missing; the sweep does not distinguish that from deletion.
+The external folder list is read again on every hourly sweep, so saving or reordering it takes effect without restarting Downtify. Removing a folder from Settings leaves its audio untouched, but watch records pointing only into that now-unmapped folder are no longer considered available.
+
+A temporarily unavailable mount looks the same as deleted files, so a sweep that would forget at least 50 songs and at least a tenth of all of them forgets none: it looks like a folder that is away (a network share that didn't mount, a drive that's asleep), and forgetting them would make every watch download its songs again. The Monitor page then says how many are missing, with the first 50 of them; nothing downloads again until you decide. Once the folder is back, the next sweep finds them and the notice goes away by itself. If they really are gone, an admin clicks **Forget them** and their watches download them again.
+
+Songs a sweep did forget are listed on the Monitor page too, for admins, under **Songs forgotten because their file is gone**: the file, the watch it belonged to and when (the newest 500, kept across restarts). **Clear list** empties it; that changes nothing else.
 
 A watch is never checked twice at the same time. Adding a watch starts its first check immediately; if that check is still downloading when the next scheduled sweep comes around, the sweep skips the watch instead of starting a second, overlapping download of the same tracks.
 
@@ -69,6 +73,10 @@ Downtify recognises these playlists by their id and:
 To keep your own version, copy its songs into a playlist you own on Spotify (select all, **Add to playlist**) and watch that playlist instead: a playlist you made is the same for everyone. Editorial playlists such as Today's Top Hits or "This Is …" are the same for everyone too and aren't flagged.
 
 Or let the [Spotify companion](spotify-companion.md) read your own version: an optional browser extension that runs where you're signed in to Spotify, so your Spotify sign-in never reaches Downtify.
+
+### Private Spotify playlists
+
+Spotify shows a private playlist only to people signed in who may see it; signed out, its link looks like a deleted playlist's. Downtify says so when you paste one or watch one. Make the playlist public in Spotify (**…** → **Make public**), or turn on the [Spotify companion](spotify-companion.md#private-playlists), which reads it from a browser where you're signed in.
 
 If a mix was watched before, its **Activity and songs** page (see [below](#activity-and-storage-per-watch)) lists the songs it brought in, so you can find and delete the ones that don't belong.
 
@@ -255,6 +263,8 @@ The **Sort by** control above the list orders the current tab by:
 | Storage growth              | Space taken by the new songs of the period              |
 | Storage only in it          | Space taken by the songs no other watch holds           |
 | Songs downloaded            | Songs on disk that the watch itself downloaded          |
+| Progress                    | Share of its songs downloaded                           |
+| Failed songs                | Most failed songs first                                 |
 
 The button next to it flips between ascending and descending order. The choice is remembered in the browser, and it only changes the list — not check order or scheduling.
 
@@ -326,6 +336,20 @@ Monitor state is stored in a SQLite database at `/data/downtify_monitor.db`, the
 - The tracks each watch keeps failing to download (`watch_failures`), until one succeeds, leaves the playlist or the watch is retargeted
 
 Databases created before Artist Watch are migrated automatically on startup; existing rows keep working as playlist watches. Tracks recorded before Downtify kept the history above are added to it once, on the first start, with an unknown outcome (**Before tracking**) — the ones from a watch's first day counted as its first check.
+
+## Download progress
+
+Each tab of the Monitor page opens with a ring showing how far its watches have got, all together, and every watch has a smaller one in its **Progress** column:
+
+- **Green — Downloaded**: songs the watch wants that are in your library
+- **Yellow — Still to go**: songs not tried yet, waiting their turn
+- **Red — Failed**: songs no source had when they were tried (YouTube not working, not on Soulseek…). The watch tries them again later on its own; the red number opens the Queue's **Still missing** list, where they can be tried again now
+
+The percent is rounded down, so **100%** means nothing is left. For an artist watch, the songs counted are the tracks of the releases it downloads (its types and kinds, and the releases switched on) that are out: an announced release counts from its release day, and songs you had before the watch count as downloaded. A release whose track list hasn't been read yet can't be counted, so the ring says how many of those there are and the total can still grow — **Check all artists** on the Wanted tab reads them without downloading anything. For a playlist, the songs counted are the playlist's tracks at its last check.
+
+**Songs downloaded more than once** (a yellow ↻ next to a watch) counts the songs a watch fetched again instead of finding them in the library. A few is normal — a file deleted and fetched again — but many on one watch suggests it keeps downloading the same songs.
+
+The **Songs failing** filter lists only the watches with failed songs, and **Sort by** can order the list by **Progress** or **Failed songs**. The rings refresh every two minutes while the page is open.
 
 ## Activity and storage per watch
 

@@ -15,6 +15,7 @@ import { useHistory } from '/src/model/history'
 import { useAccount } from '/src/model/account'
 import { useI18n } from '/src/i18n'
 import { itemTrackCount } from '/src/lib/library'
+import { addedMessage } from '/src/lib/trackDrag'
 import { useTrashCapability } from '/src/lib/trash'
 import { confirmWatchMix } from '/src/lib/spotifyMix'
 
@@ -25,6 +26,7 @@ const createDescription = ref('')
 const createSourceUrl = ref('')
 const addOpen = ref(false)
 const addPlaylist = ref(null)
+const destinationFiles = ref([])
 const renameOpen = ref(false)
 const renamePlaylist = ref(null)
 const shareOpen = ref(false)
@@ -244,8 +246,14 @@ export function usePlaylistActions() {
   }
 
   // A song the playlist already has is only added again once the user
-  // says so (`allowDuplicates` when they already did).
-  async function addFiles(playlist, files, { allowDuplicates = false } = {}) {
+  // says so (`allowDuplicates` when they already did). A drop
+  // (`askRepeat: false`) skips those without asking and says how many.
+  // True once the songs went in.
+  async function addFiles(
+    playlist,
+    files,
+    { allowDuplicates = false, askRepeat = true } = {}
+  ) {
     const names = files.map((item) =>
       typeof item === 'string' ? item : item.file
     )
@@ -257,7 +265,8 @@ export function usePlaylistActions() {
       // The server skips what the playlist already has: report what it did.
       let added = Number(res.data?.added ?? names.length)
       const already = res.data?.already || []
-      if (already.length) {
+      const skipped = askRepeat ? 0 : already.length
+      if (already.length && askRepeat) {
         const again = await ui.confirm({
           title: t('playlists.repeatTitle'),
           body: t('playlists.repeatBody', {
@@ -277,15 +286,15 @@ export function usePlaylistActions() {
       }
       await library.load({ force: true })
       ui.toast(
-        added
-          ? t('playlists.added', { count: added, name: playlist.title })
-          : t('playlists.alreadyIn', { name: playlist.title }),
+        addedMessage(t, { added, already: skipped, name: playlist.title }),
         { kind: 'success' }
       )
+      return true
     } catch (err) {
       ui.toast(err?.response?.data?.detail || t('toast.actionFailed'), {
         kind: 'error',
       })
+      return false
     }
   }
 
@@ -386,20 +395,16 @@ export function usePlaylistActions() {
 
   function addMenuItems(files) {
     const list = Array.isArray(files) ? files : [files]
-    const items = [
-      { heading: t('playlists.addTo') },
-      ...manuals().map((playlist) => ({
-        label: playlist.title,
-        icon: 'playlist',
-        action: () => addFiles(playlist, list),
-      })),
+    if (!list.length) return []
+    return [
       {
-        label: t('playlists.new'),
-        icon: 'plus',
-        action: () => openCreate(list),
+        label: t('actions.addToPlaylist'),
+        icon: 'playlist',
+        action: () => {
+          destinationFiles.value = list
+        },
       },
     ]
-    return items
   }
 
   async function downloadMissing(playlist) {
@@ -699,6 +704,7 @@ export function usePlaylistActions() {
     hideFiles,
     showHidden,
     addMenuItems,
+    destinationFiles,
     createOpen,
     createFiles,
     createName,

@@ -37,10 +37,12 @@ Alles, was Downtify kann, nach Bereichen gruppiert wie in der Seitenleiste. Jede
 | [Songs am Klang erkennen](acoustid.md) | Ältere Dateien mit AcoustID an ihrem Klang erkennen (optional) und bei sicherem Treffer ihre ISRC ergänzen |
 | [Audio ersetzen](replace-audio.md) | Falscher Song oder falsche Version? Wähle die richtige auf YouTube Music oder YouTube; die Datei behält Namen, Tags und Playlists |
 | [Bericht zu niedriger Bitrate](low-bitrate-report.md) | Dateien unter 256 kbps auflisten und jede nach deiner Freigabe durch eine bessere Kopie aus Soulseek ersetzen; die alte Datei kommt in den Musik-Papierkorb |
+| [YouTube-Downloads verbessern](youtube-upgrade.md) | Songs von YouTube haben in Wahrheit etwa 128–160 kbps, auch als MP3 320 gespeichert: sie finden und automatisch durch echte Kopien aus Soulseek ersetzen; die alten Dateien kommen in den Musik-Papierkorb |
 | [Künstlerfoto, Banner und Bio](artist-images.md) | Ein echtes Foto und Banner für einen Künstler von YouTube Music, Deezer, Spotify oder aus eigenem Upload wählen und Bio, Herkunft und Links von Apple Music und Deezer holen, automatisch oder auf Abruf |
 | [Speicher und Nutzung](storage-usage.md) | Sieh, wie groß die Bibliothek ist und wie schnell sie wächst, aus welcher Quelle jeder Teil stammt, wie Downloads endeten und wie viel Platz Duplikate, slskd-Kopien und Reste belegen |
 | [Musik-Papierkorb](music-trash.md) | Optional: Entfernte Songs warten 30 Tage in einem Papierkorb und lassen sich mit ihren Likes und Playlists wiederherstellen |
 | [Doktor](doctor.md) | Finde, was ältere Versionen hinterlassen haben, etwa zweite Kopien von Soulseek-Downloads oder doppelte Navidrome-Playlists, und repariere, was sicher ist |
+| [Wartung](maintenance.md) | Sieh die großen Bibliotheksaufgaben an einem Ort, lass sie unter einem Speicherbudget nacheinander laufen und erhalte ein empfohlenes Speicherlimit für den Container |
 
 ## Tags & Dateien
 
@@ -75,6 +77,8 @@ Alles, was Downtify kann, nach Bereichen gruppiert wie in der Seitenleiste. Jede
 | [Statistik](stats.md) | Deine meistgehörten Künstler, Alben, Titel und Genres, deine Hörzeit und was du heruntergeladen hast – pro Woche, Monat oder Jahr |
 | [Podcasts](podcasts.md) | Eine Sendung per RSS-Feed, Spotify-Link oder Namen abonnieren; neue Folgen werden von selbst geladen und getaggt |
 | [Mobile Apps](mobile-apps.md) | In den Android- und iOS-Apps anmelden oder sie per QR-Code koppeln und die Bibliothek an sie streamen (original oder transkodiert) |
+| [Subsonic-Apps](subsonic.md) | Die Bibliothek in Symfonium, Feishin, DSub und anderen Subsonic-Apps hören, die auch Songs von YouTube Music finden und abspielen, die du noch nicht hast |
+| [ListenBrainz](listenbrainz.md) | Die Songs, die du in Downtify, seinen Apps und Subsonic-Apps hörst, an dein eigenes ListenBrainz-Profil senden |
 | [Als App installieren](pwa.md) | Downtify auf den Startbildschirm des Handys legen, wo es wie eine native App im Vollbild startet |
 
 ## Quellen & Integrationen
@@ -94,6 +98,7 @@ Alles, was Downtify kann, nach Bereichen gruppiert wie in der Seitenleiste. Jede
 | [Benutzer und Anmeldung](users.md) | Anmeldung mit Benutzername und Passwort (`admin` / `downtify` auf einem neuen Server), Admin- und normale Benutzerkonten, Einstellungen pro Benutzer und ein Aktivitätsprotokoll von Anmeldungen und dem, was jeder hört |
 | [Servereinstellungen](server.md) | Der Port, auf dem Downtify lauscht, in den Einstellungen änderbar (Admins), auf Wunsch mit sofortigem Neustart |
 | [Sicherungen](backups.md) | Einstellungen, Überwachungen und die Songliste nach Zeitplan oder auf Abruf sichern, um sie nach einer verlorenen Festplatte oder auf einem neuen Server zurückzuholen |
+| [Diagnose exportieren](diagnostics.md) | Eine Textdatei mit Version, Einstellungen und den letzten Logs, ohne Geheimnisse, für ein GitHub-Issue oder einen KI-Chat |
 | [Benachrichtigungen](notifications.md) | Nachrichten über lange Aufgaben (Doctor, Bibliotheks-Upgrade, Bewertungen, Sicherungen) und Downloads auf Discord, ntfy, Gotify oder per Webhook, mit Discord-Befehlen wie `/status` |
 | [Nur-Bibliothek-Modus](library-only.md) | Alle Konten und Apps auf die Musik beschränken, die schon in der Bibliothek ist: keine Suche außerhalb, keine Streams, keine Downloads |
 | [Ausgehender Proxy](outbound-proxy.md) | Den ausgehenden Datenverkehr von Downtify über einen HTTP-, HTTPS- oder SOCKS5-Proxy leiten |

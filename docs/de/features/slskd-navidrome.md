@@ -55,7 +55,7 @@ Das Bearbeiten eines Felds löscht das letzte Ergebnis, da es nicht mehr beschre
 
 ### Wie ein Titel zugeordnet wird
 
-Downtify durchsucht slskd mit Titel und Künstler des Titels und ordnet die Ergebnisse danach, wie gut Dateiname und Länge zum Titel passen. Bei gleich guten Treffern bevorzugt es MP3, dann FLAC, und überspringt Dateien, die eine Bitrate unter 256 kbps melden. Es probiert bis zu fünf Kandidaten nacheinander. Wenn eine Übertragung endet, prüft Downtify Tags und Länge der Datei gegen den Titel, bevor es sie behält.
+Downtify durchsucht slskd mit Titel und Künstler des Titels und ordnet die Ergebnisse danach, wie gut Dateiname und Länge zum Titel passen. Bei gleich guten Treffern bevorzugt es MP3, dann FLAC, und überspringt Dateien, die eine Bitrate unter 256 kbps melden. Es probiert bis zu fünf Kandidaten nacheinander. Wenn eine Übertragung endet, prüft Downtify Tags und Länge der Datei gegen den Titel, bevor es sie behält. Eine Datei, deren Name oder Ordner eine andere Version des Titels nennt – einen Mix, Edit, Dub, VIP, Mashup, eine Demo-, Session- oder Akustikversion wie `(Josh Harris Mix)` oder `(Radio Edit)` –, wird übersprungen, außer der Titel, das Album oder der Künstler des Titels selbst enthält dieses Wort; `(Original Mix)`, `(Album Version)`, Remaster und Editionsordner wie `Hot Fuss (Deluxe Version)` bleiben erhalten.
 
 Findet sich nichts Akzeptables, endet die Übertragung nicht innerhalb des **Gesamtzeitlimits**, oder sie hängt länger als das **Zeitlimit in Warteschlange** ohne Fortschritt in der Warteschlange des entfernten Peers, geht Downtify zur nächsten Audioquelle über.
 
@@ -99,6 +99,7 @@ Drücke unter den Feldern auf **Verbindung testen**, um sie vor dem Speichern zu
 | **Dieses Konto kann keine Bibliotheksscans starten.** | Navidrome lässt nur Admins einen Scan starten und sagt das nicht, wenn Downtify es versucht — neue Songs erscheinen einfach verspätet. Gib einen Admin-Benutzernamen und ein Passwort ein |
 | **Das Admin-Konto ist kein Admin.** | Die eingegebene Admin-Anmeldung funktioniert, gehört aber zu einem normalen Benutzer |
 | **Navidrome hat den Admin-Benutzernamen oder das Passwort abgelehnt.** | Die Anmeldung des Scan-Kontos ist falsch; die Hauptanmeldung wird separat gemeldet |
+| **Navidrome verbirgt, wo seine Dateien liegen.** | Navidrome antwortet mit einem erfundenen Pfad (Albuminterpret / Album / Nummer - Titel), solange *Report Real Path* für den Player von Downtify aus ist. Songs lassen sich dann nur über den Titel zuordnen, und manche fehlen unbemerkt in Playlists. Öffne in Navidrome **Players**, bearbeite den Player mit dem Client-Namen von Downtify (standardmäßig `Downtify`) und schalte **Report Real Path** ein. Die Prüfung sieht sich die ersten Songs der Bibliothek an; bei einer leeren Bibliothek entfällt sie |
 | **Navidrome hat den Benutzernamen oder das Passwort abgelehnt.** | Der Server hat geantwortet, aber nicht auf diese Anmeldung |
 | **… nicht erreichbar / hat nicht rechtzeitig geantwortet.** | Falsche Adresse oder falscher Port, der Server ist aus oder vom Downtify-Container nicht erreichbar |
 | **Sieht nicht nach Navidrome aus.** | Etwas hat geantwortet, aber nicht die Subsonic-API — oft ein falscher Port oder eine in der Adresse fehlende Basis-URL |
@@ -125,6 +126,10 @@ Titel werden Navidrome-Songs zuerst über den Pfad, dann über die Tags zugeordn
 ::: warning Dateien, deren Tags nicht zur Playlist passen, werden gelöscht
 Wird eine Playlist aktualisiert (nach Löschungen, **Bibliothekspfade korrigieren** oder **Fehlende herunterladen** bei einer bereits vollständigen Playlist), wird eine für einen Spotify-Titel registrierte Bibliotheksdatei **von der Festplatte gelöscht**, wenn ihr eingebetteter Titel/Künstler erkennbar nicht zu diesem Titel passt — Downtify behandelt sie als falschen Download. Denk daran, wenn du Tags von Hand bearbeitest.
 :::
+
+### Wenn ein Song in einer Navidrome-Playlist fehlt
+
+Admins öffnen **Songdetails** über das Menü eines Songs in der Bibliothek. Dort steht, was Downtify über die Datei gespeichert hat: wo sie auf dem Server liegt, ihre Tags, der Spotify-Titel, welche Quelle sie heruntergeladen hat, in wie vielen Überwachungen sie ist und die gespeicherte Navidrome-Song-ID. **Jetzt in Navidrome prüfen** macht dieselben Suchen wie die Playlist-Synchronisierung und listet die Songs, die Navidrome angeboten hat, mit den Prüfungen, die jeder bestanden hat (Pfad, Titel, Künstler, Länge), und wie zugeordnet wurde oder warum nicht. Hat Navidrome nichts gefunden, hat es den Ordner vielleicht noch nicht gescannt; fällt jeder Song bei der Pfadprüfung durch, siehe *Navidrome verbirgt, wo seine Dateien liegen* oben.
 
 ### Playlist-Cover
 

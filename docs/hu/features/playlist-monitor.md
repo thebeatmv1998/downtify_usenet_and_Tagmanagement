@@ -66,6 +66,10 @@ Ha a saját változatodat szeretnéd, másold a dalokat egy saját lejátszási 
 
 Vagy hagyd, hogy a [Spotify-kísérő](spotify-companion.md) a saját változatodat olvassa: egy választható böngészőbővítmény, amely ott fut, ahol be vagy jelentkezve a Spotifyba, így a Spotify-bejelentkezésed sosem jut el a Downtifyhoz.
 
+### Privát Spotify-lejátszási listák
+
+A Spotify a privát lejátszási listát csak a bejelentkezett, arra jogosult embereknek mutatja; kijelentkezve a linkje olyan, mint egy törölt listáé. A Downtify ezt jelzi, ha ilyet illesztesz be vagy figyelsz. Tedd nyilvánossá a listát a Spotifyban (**…** → **Nyilvánossá tétel**), vagy kapcsold be a [Spotify-kísérőt](spotify-companion.md#private-playlists), amely egy olyan böngészőből olvassa, ahol be vagy jelentkezve.
+
 Ha egy mixet már figyeltél, az **Aktivitás és számok** oldala (lásd [lent](#activity-and-storage-per-watch)) felsorolja, milyen dalokat hozott, így megtalálhatod és törölheted azokat, amelyek nem oda valók.
 
 ## YouTube Music-lejátszási listák
@@ -239,6 +243,8 @@ A lista feletti **Rendezés** vezérlő az aktuális fület ez szerint rendezi:
 | Tárhely növekedése | Az időszak új számainak helye |
 | Saját tárhely | Azoknak a számoknak a helye, amelyek más figyelésben nincsenek |
 | Letöltött számok | A lemezen lévő számok, amelyeket maga a figyelés töltött le |
+| Állapot          | A letöltött számok aránya                                   |
+| Sikertelen számok | A legtöbb sikertelen szám elöl                              |
 
 Mellette lévő gomb váltogat a növekvő és csökkenő sorrend között. A választás megjegyződik a böngészőben, és csak a listát változtatja — az ellenőrzési sorrendet és az ütemezést nem.
 
@@ -310,6 +316,20 @@ A figyelő állapota egy SQLite-adatbázisban van a `/data/downtify_monitor.db` 
 - Azok a számok, amelyeket egy figyelés továbbra sem tud letölteni (`watch_failures`), amíg az egyik sikerül, kikerül a listából, vagy a figyelést átirányítják
 
 Az Előadófigyelés előtt létrehozott adatbázisok indításkor automatikusan migrálódnak; a meglévő sorok lejátszásilista-figyelésként működnek tovább. A fenti előzmény előtt rögzített számok az első indításkor egyszer bekerülnek ide ismeretlen eredménnyel (**A rögzítés előtt**) — a figyelés első napjáról származók az első ellenőrzéséhez számítanak.
+
+## Letöltési állapot
+
+A Monitor oldal minden lapja egy gyűrűvel kezdődik, amely megmutatja, hol tartanak együtt a figyelései, és minden figyelésnek van egy kisebb gyűrűje az **Állapot** oszlopban:
+
+- **Zöld — Letöltve**: a figyelés által kért számok, amelyek megvannak a könyvtáradban
+- **Sárga — Hátravan**: még nem próbált számok, amelyek a sorukra várnak
+- **Piros — Sikertelen**: számok, amelyek egyik forrásban sem voltak meg a próbálkozáskor (nem működött a YouTube, nem volt fent a Soulseeken…). A figyelés később magától újra próbálkozik; a piros szám a sor **Még hiányzik** listáját nyitja meg, ahol most is újrapróbálhatod őket
+
+A százalék lefelé kerekít, így a **100%** azt jelenti, hogy semmi sincs hátra. Előadó figyelésénél a letöltött kiadványok (a típusai és fajtái, valamint a bekapcsolt kiadványok) már megjelent számai számítanak: egy bejelentett kiadvány a megjelenése napjától számít, a figyelés előtt már meglévő számaid pedig letöltöttnek számítanak. Egy kiadvány, amelynek a számlistáját még nem olvastuk be, nem számolható; a gyűrű megmondja, hány ilyen van, és a végösszeg még nőhet — a **Keresett** lapon az **Összes előadó ellenőrzése** letöltés nélkül beolvassa őket. Lejátszási listánál a legutóbbi ellenőrzéskori számai számítanak.
+
+**Többször letöltött számok** (sárga ↻ egy figyelés mellett) azokat a számokat számolja, amelyeket egy figyelés újra letöltött ahelyett, hogy megtalálta volna a könyvtárban. Néhány normális (egy törölt és újra letöltött fájl); ha egy figyelésnél sok van, az arra utal, hogy ugyanazokat a számokat tölti le újra és újra.
+
+A **Sikertelen számok** szűrő csak a sikertelen számokkal rendelkező figyeléseket mutatja, a **Rendezés** pedig **Állapot** vagy **Sikertelen számok** szerint is rendezhet. A gyűrűk kétpercenként frissülnek, amíg az oldal nyitva van.
 
 ## Aktivitás és tárhely figyelésenként
 
