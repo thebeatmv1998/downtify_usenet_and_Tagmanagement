@@ -21,6 +21,7 @@ from mutagen.id3 import (
     TPE1,
     TPE2,
     TRCK,
+    USLT,
 )
 
 from downtify.library.catalog import LibraryContext
@@ -1330,6 +1331,130 @@ def test_a_rescan_looks_again_once_the_memory_is_disabled(
     assert runner.status()['counts']['total'] == 1
 
 
+def test_a_higher_artwork_target_checks_artwork_again(tmp_path: Path) -> None:
+    ctx = _context(tmp_path)
+    _write_track(ctx.download_dir / 'a.mp3', cover_px=800)
+    (ctx.download_dir / 'a.lrc').write_text('[00:01.00] x', 'utf-8')
+    runner = _runner(tmp_path, ctx)
+
+    runner.start_scan(
+        UpgradeOptions(categories=(CATEGORY_ARTWORK,), artwork_min_px=600)
+    )
+    _wait(runner)
+    assert runner.scan_summary()['categories'][CATEGORY_ARTWORK] == 0
+
+    # The 800px cover was clean at 600px; at 1200px it is behind again.
+    runner.start_scan(
+        UpgradeOptions(categories=(CATEGORY_ARTWORK,), artwork_min_px=1200)
+    )
+    _wait(runner)
+    assert runner.scan_summary()['categories'][CATEGORY_ARTWORK] == 1
+
+
+def test_changing_the_artwork_source_checks_artwork_again(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    ctx = _context(tmp_path)
+    _write_track(ctx.download_dir / 'a.mp3', cover_px=300)
+    (ctx.download_dir / 'a.lrc').write_text('[00:01.00] x', 'utf-8')
+    _stub_cover(monkeypatch, None)
+    runner = _runner(tmp_path, ctx)
+
+    options = UpgradeOptions(
+        categories=(CATEGORY_ARTWORK,),
+        artwork_min_px=600,
+        artwork_source='highest',
+    )
+    runner.start_scan(options)
+    _wait(runner)
+    runner.start((CATEGORY_ARTWORK,))
+    _wait(runner)
+
+    runner.start_scan(
+        UpgradeOptions(
+            categories=(CATEGORY_ARTWORK,),
+            artwork_min_px=600,
+            artwork_source='itunes',
+        )
+    )
+    _wait(runner)
+    assert runner.scan_summary()['categories'][CATEGORY_ARTWORK] == 1
+
+
+def test_switching_metadata_to_verify_checks_tags_again(
+    tmp_path: Path,
+) -> None:
+    ctx = _context(tmp_path)
+    _write_track(ctx.download_dir / 'a.mp3', cover_px=1200)
+    (ctx.download_dir / 'a.lrc').write_text('[00:01.00] x', 'utf-8')
+    runner = _runner(tmp_path, ctx)
+
+    runner.start_scan(UpgradeOptions(categories=(CATEGORY_METADATA,)))
+    _wait(runner)
+    assert runner.scan_summary()['categories'][CATEGORY_METADATA] == 0
+
+    # A fill scan only checked that tags exist; verify compares them with
+    # the remote source and must look again.
+    runner.start_scan(
+        UpgradeOptions(
+            categories=(CATEGORY_METADATA,),
+            metadata_mode=METADATA_MODE_VERIFY,
+        )
+    )
+    _wait(runner)
+    assert runner.scan_summary()['categories'][CATEGORY_METADATA] == 1
+
+
+def test_a_scan_reports_tracks_with_some_categories_skipped_from_memory(
+    tmp_path: Path,
+) -> None:
+    ctx = _context(tmp_path)
+    track = _write_track(ctx.download_dir / 'a.mp3', cover_px=1200)
+    tags = ID3(str(track))
+    tags.add(USLT(encoding=3, lang='eng', desc='', text='plain words'))
+    tags.save(str(track), v2_version=4)
+    settings: dict[str, Any] = {'lyrics_providers': ['lrclib']}
+    runner = LibraryUpgradeRunner(
+        LibraryUpgradeDB(tmp_path / 'lib.db'), _deps(ctx, settings=settings)
+    )
+
+    runner.start_scan(UpgradeOptions(artwork_min_px=600))
+    _wait(runner)
+    assert runner.status()['counts']['total'] == 0
+
+    # Time-synced only makes lyrics due again; artwork and tags stay
+    # remembered.
+    settings['lyrics_synced_only'] = True
+    runner.start_scan(UpgradeOptions(artwork_min_px=600))
+    _wait(runner)
+
+    summary = runner.scan_summary()
+    assert summary['categories'][CATEGORY_LYRICS] == 1
+    assert summary['categories'][CATEGORY_ARTWORK] == 0
+    assert summary['recently_checked'] == 0
+    assert summary['partially_checked'] == 1
+
+
+def test_a_lyrics_only_scan_ignores_the_other_categories(
+    tmp_path: Path,
+) -> None:
+    ctx = _context(tmp_path)
+    _write_track(ctx.download_dir / 'Artist' / 'Album' / 'a.mp3', cover_px=300)
+    runner = _runner(tmp_path, ctx)
+
+    runner.start_scan(
+        UpgradeOptions(categories=(CATEGORY_LYRICS,), recheck_days=30)
+    )
+    _wait(runner)
+
+    summary = runner.scan_summary()
+    assert summary['categories'][CATEGORY_LYRICS] == 1
+    assert summary['categories'][CATEGORY_ARTWORK] == 0
+    assert summary['categories'][CATEGORY_METADATA] == 0
+    assert summary['categories'][CATEGORY_ALBUM_COVER] == 0
+    assert runner.db.checks_for(['Artist/Album/a.mp3']) == {}
+
+
 def test_a_paused_run_keeps_its_queue_and_resumes(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
@@ -1495,7 +1620,7 @@ def test_a_verify_scan_queues_tracks_with_no_local_findings(
     # categories that were looked at and found clean are booked now.
     checks = runner.db.checks_for(['fine.mp3'])['fine.mp3']
     assert CATEGORY_METADATA not in checks
-    assert CATEGORY_ARTWORK in checks
+    assert any(name.startswith('artwork:') for name in checks)
     assert CATEGORY_LYRICS in checks
 
 

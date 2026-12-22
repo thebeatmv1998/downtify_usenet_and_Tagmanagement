@@ -286,6 +286,25 @@
         </div>
       </UiPanel>
 
+      <div
+        v-if="summary.partiallyChecked"
+        class="flex flex-wrap items-start gap-3 rounded-[14px] border border-line-2 bg-surface p-4"
+      >
+        <AppIcon name="info" :size="18" class="mt-0.5 shrink-0 text-muted" />
+        <p class="min-w-0 flex-1 text-[13px] text-pretty text-muted">
+          {{ t('upgrade.recheckHint') }}
+        </p>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          icon="refresh"
+          :loading="loading"
+          @click="rescanEverything"
+        >
+          {{ t('upgrade.recheckNever') }}
+        </UiButton>
+      </div>
+
       <UiPanel :title="t('upgrade.options')">
         <div class="flex flex-col gap-4">
           <label class="flex flex-wrap items-center justify-between gap-3">

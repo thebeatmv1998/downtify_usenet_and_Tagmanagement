@@ -98,12 +98,14 @@ The memory is kept **per track and per category**, which is what makes partial r
 
 Downtify remembers, for each track and category: when it was checked, the Downtify version that checked it, and — for artwork — the largest cover found and where it came from. Which lyrics providers were already asked is kept separately, per song and provider (see [Lyrics](lyrics.md)).
 
-Two things always override it:
+Changing what a category looks for counts as a new check: a cover that was clean at **Upgrade artwork below: 600px** is checked again at **1200px**, changing **Artwork source** re-checks artwork, **Time-synced lyrics only** keeps its own lyrics check, and **Verify and correct tags** re-checks tags that **Fill in missing tags** already looked at. A **Scan and find lyrics** run only checks and records lyrics; it never marks artwork or tags as checked.
+
+Two things always override the memory:
 
 - a **newer Downtify version** re-checks everything, since it may match or tag better than the one that ran before;
 - choosing **Always check every track** ignores the memory for that scan.
 
-When a scan finds nothing left to do _because_ everything was checked recently, it says so and offers to run again without the memory, rather than leaving you with an unexplained "nothing to upgrade".
+When a scan finds nothing left to do _because_ everything was checked recently, it says so and offers to run again without the memory. When it finds some categories but skipped others as recently checked, the scan result explains that some tracks were only partly checked and shows the **Always check every track** button above the options, rather than silently leaving those categories out.
 
 ### Scan and find lyrics
 

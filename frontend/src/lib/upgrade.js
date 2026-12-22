@@ -75,6 +75,9 @@ export function normalizeStatus(payload) {
       // Tracks the scan didn't read because every category had been
       // looked at recently enough.
       recentlyChecked: Number(data.summary?.recently_checked) || 0,
+      // Tracks where some categories were skipped from memory while
+      // others were checked or queued.
+      partiallyChecked: Number(data.summary?.partially_checked) || 0,
       // Of the tracks missing lyrics, those with only unsynced ones
       // (Time-synced lyrics only).
       plainLyricsOnly: Number(data.summary?.plain_lyrics_only) || 0,

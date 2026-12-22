@@ -55,6 +55,7 @@ import shutil
 import tempfile
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -142,12 +143,46 @@ CATEGORIES = (
 CHECK_LYRICS_SYNCED = 'lyrics_synced'
 
 
-def check_key(category: str, synced_only: bool = False) -> str:
-    """Name a category's check is remembered under."""
+def check_key(
+    category: str,
+    synced_only: bool = False,
+    *,
+    artwork_min_px: int = 0,
+    artwork_source: str = '',
+    metadata_mode: str = '',
+) -> str:
+    """Name a category's check is remembered under.
+
+    Options that change what the check actually looked for belong in the
+    key: a cover clean at 600px is not clean at 1200px, and local tag
+    filling does not compare against remote metadata the way verify does.
+    """
 
     if synced_only and category == CATEGORY_LYRICS:
         return CHECK_LYRICS_SYNCED
+    if category == CATEGORY_ARTWORK:
+        return f'artwork:{int(artwork_min_px)}:{artwork_source}'
+    if category == CATEGORY_METADATA and metadata_mode == METADATA_MODE_VERIFY:
+        return 'metadata_verify'
     return category
+
+
+def _check_keys(
+    categories: Iterable[str],
+    options: UpgradeOptions,
+    *,
+    synced_only: bool = False,
+) -> list[str]:
+    return [
+        check_key(
+            name,
+            synced_only,
+            artwork_min_px=options.artwork_min_px,
+            artwork_source=options.artwork_source,
+            metadata_mode=options.metadata_mode,
+        )
+        for name in categories
+    ]
 
 
 SUPPORTED_CATEGORIES = (
@@ -324,6 +359,7 @@ def _summarize(
     jobs: list[dict[str, Any]],
     recently_checked: int = 0,
     plain_lyrics_only: int = 0,
+    partially_checked: int = 0,
 ) -> dict[str, Any]:
     """How many tracks (and bytes) each category accounts for."""
 
@@ -350,6 +386,9 @@ def _summarize(
         # Tracks the scan didn't even read, because every category had
         # been looked at recently enough.
         'recently_checked': int(recently_checked),
+        # Tracks where some categories were skipped from memory while
+        # others were checked or queued.
+        'partially_checked': int(partially_checked),
         # Of the tracks missing lyrics, those that only have plain
         # (unsynced) ones, with Time-synced lyrics only on.
         'plain_lyrics_only': int(plain_lyrics_only),
@@ -1594,9 +1633,13 @@ class LibraryUpgradeRunner:
             jobs: list[dict[str, Any]] = []
             checked: list[tuple[str, list[str]]] = []
             total_bytes = 0
-            # Tracks not even read (all checked recently), and tracks
-            # missing lyrics that only have plain ones.
-            tally = {'skipped': 0, 'plain_only': 0}
+            # Tracks not even read (all checked recently), tracks with
+            # some categories skipped from memory, and tracks missing
+            # lyrics that only have plain ones.
+            tally = {'skipped': 0, 'partial': 0, 'plain_only': 0}
+            wanted_categories = [
+                name for name in CATEGORIES if name in options.categories
+            ]
             # Folder covers are per album, not per track: the first track
             # of a folder queues the work, the rest of the folder doesn't.
             cover_folders: set[str] = set()
@@ -1642,6 +1685,7 @@ class LibraryUpgradeRunner:
                 due = self._categories_due(
                     checks.get(stored) or {},
                     options.recheck_days,
+                    options=options,
                     synced_only=synced_only,
                 )
                 if not due:
@@ -1649,6 +1693,10 @@ class LibraryUpgradeRunner:
                     # read the file.
                     tally['skipped'] += 1
                     continue
+                if any(name not in due for name in wanted_categories):
+                    # Some categories were skipped from memory while the
+                    # rest of this track is still looked at below.
+                    tally['partial'] += 1
                 full = resolve_track(stored, ctx)
                 if full is None:
                     continue
@@ -1684,7 +1732,7 @@ class LibraryUpgradeRunner:
                 if clean:
                     checked.append((
                         stored,
-                        [check_key(n, synced_only) for n in clean],
+                        _check_keys(clean, options, synced_only=synced_only),
                     ))
                 if (
                     synced_only
@@ -1704,7 +1752,13 @@ class LibraryUpgradeRunner:
             self.db.add_jobs(run_id, jobs)
             self.db.set_totals(run_id, len(entries), total_bytes)
             self.db.set_summary(
-                run_id, _summarize(jobs, tally['skipped'], tally['plain_only'])
+                run_id,
+                _summarize(
+                    jobs,
+                    tally['skipped'],
+                    tally['plain_only'],
+                    tally['partial'],
+                ),
             )
             self.db.set_state(run_id, STATE_READY)
             if options.start_after_scan and jobs and not queue_pause.paused:
@@ -1794,21 +1848,33 @@ class LibraryUpgradeRunner:
         track_checks: dict[str, Any],
         recheck_days: int,
         *,
+        options: UpgradeOptions,
         synced_only: bool = False,
     ) -> set[str]:
         """Categories this track hasn't had looked at recently.
 
         Kept per category: repairing a track's artwork says nothing
         about whether anyone ever went looking for its lyrics, so a
-        later run for another category must still consider it. With
-        *synced_only*, only a lyrics check made that way counts.
+        later run for another category must still consider it. Only the
+        categories this scan asked for count, and the check key carries
+        the options that change what was looked for.
         """
 
+        wanted = set(options.categories)
         return {
             name
             for name in CATEGORIES
-            if not check_is_fresh(
-                track_checks.get(check_key(name, synced_only)),
+            if name in wanted
+            and not check_is_fresh(
+                track_checks.get(
+                    check_key(
+                        name,
+                        synced_only,
+                        artwork_min_px=options.artwork_min_px,
+                        artwork_source=options.artwork_source,
+                        metadata_mode=options.metadata_mode,
+                    )
+                ),
                 app_version=self.deps.version,
                 max_age_days=recheck_days,
             )
@@ -1822,6 +1888,7 @@ class LibraryUpgradeRunner:
             'category_bytes': stored.get('category_bytes') or {},
             'tracks': int(stored.get('tracks') or 0),
             'recently_checked': int(stored.get('recently_checked') or 0),
+            'partially_checked': int(stored.get('partially_checked') or 0),
             'plain_lyrics_only': int(stored.get('plain_lyrics_only') or 0),
             'library_tracks': int(run['total_tracks'] or 0),
             'library_bytes': int(run['total_bytes'] or 0),
@@ -2030,7 +2097,7 @@ class LibraryUpgradeRunner:
             synced_only = bool(self.deps.settings().get('lyrics_synced_only'))
             self.db.record_check(
                 stored,
-                [check_key(name, synced_only) for name in todo],
+                _check_keys(todo, options, synced_only=synced_only),
                 app_version=self.deps.version,
                 artwork_px=outcome.artwork_px,
                 artwork_source=outcome.artwork_source,

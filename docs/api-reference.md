@@ -2248,6 +2248,7 @@ The state of the library upgrade: the current (or last) run, its queue counts an
     },
     "tracks": 16921,
     "recently_checked": 1204,
+    "partially_checked": 87,
     "library_tracks": 18742,
     "library_bytes": 122406000000
   },
@@ -2259,7 +2260,7 @@ The state of the library upgrade: the current (or last) run, its queue counts an
 
 `state` is one of `idle`, `scanning`, `ready`, `running`, `paused`, `done` or `cancelled`.
 
-`summary.tracks` is what the scan queued; `summary.recently_checked` is how many tracks it skipped without reading them, because every category had been looked at inside the `recheck_days` window.
+`summary.tracks` is what the scan queued; `summary.recently_checked` is how many tracks it skipped without reading them, because every category had been looked at inside the `recheck_days` window. `summary.partially_checked` counts tracks where some of the requested categories were skipped from that memory while others were checked or queued — for example artwork was clean at the old target size while lyrics still needed a lookup. The memory key includes the artwork target/source and the metadata mode, so changing one of those checks affected tracks again.
 
 ---
 
